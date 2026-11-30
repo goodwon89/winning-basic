@@ -665,11 +665,12 @@ const mock = (()=>{
   const fresh=roster.find(r=>r.company==='데모 C사'&&!r.leader);
   const divhead=roster.find(r=>r.company==='데모 A사'&&r.division==='영업본부'&&r.leader==='H');
   const DEMO_PW='demo1234';
+  const vip={company:'데모 A사',empno:'A0001',name:'데모 VIP',division:'본부/실 미지정',team:'팀 미지정',position:'회장',duty:'',leader:'',initPw:''};   // 조회 전용: 명단 인원 · 분모에 넣지 않으려고 roster 밖에 둠
   const db={settings:{startDate:'2026-08-24',skipWeeks:['2026-09-21']},roster,practice:[],submissions:[],recommends:[],surveyResp:[],surveyPart:[],openings:[],ops:[],
-    auth:[{company:hq.company,empno:hq.empno,role:'HQ',scopeCompany:''},{company:hr.company,empno:hr.empno,role:'HR',scopeCompany:''}],
+    auth:[{company:hq.company,empno:hq.empno,role:'HQ',scopeCompany:''},{company:hr.company,empno:hr.empno,role:'HR',scopeCompany:''},{company:vip.company,empno:vip.empno,role:'VIP',scopeCompany:''}],
     accounts:{}};
   // 데모 관리자 계정은 비밀번호를 미리 바꿔 둔 상태로 시작합니다.
-  [hq,hr,lead,divhead].forEach(p=>db.accounts[p.company+'|'+p.empno]={pw:DEMO_PW,v:1,fails:0,lockUntil:0});
+  [hq,hr,lead,divhead,vip].forEach(p=>db.accounts[p.company+'|'+p.empno]={pw:DEMO_PW,v:1,fails:0,lockUntil:0});
   const ts=d=>fmt(d)+' 10:00';
   const SAMPLE={1:[['엘리베이터에서 처음 보는 B사 분께 먼저 인사했더니, 다음 주 협업 회의에서 그분이 먼저 알아봐 주셔서 첫 회의가 훨씬 편했습니다.'],['아침마다 먼저 인사하는 팀장님 덕분에 팀 분위기가 밝아졌습니다. 저도 옆 팀에 먼저 인사하기 시작했어요.'],['스마트폰을 내려놓고 눈을 보고 인사했더니 짧은 대화로 이어졌고, 그 자리에서 업무 질문 하나가 풀렸습니다.']],
     2:[['주간회의에서 일정 리스크를 그 자리에서 말했습니다.','납기를 1주 앞당기는 대신 범위를 나누는 방향으로 결론이 바뀌었습니다.'],['회의 마지막 1분 질문에서 고객 클레임 가능성을 꺼냈습니다.','공지 문구를 사전에 수정해 문의가 줄었습니다.']]};
@@ -697,11 +698,11 @@ const mock = (()=>{
 
   const out=v=>new Promise(r=>setTimeout(()=>r(JSON.parse(JSON.stringify(v))),160));
   const no_=x=>Promise.reject(x);
-  const person=(co,emp)=>roster.find(r=>r.company===String(co).trim()&&r.empno===String(emp).trim());
+  const person=(co,emp)=>[...roster,vip].find(r=>r.company===String(co).trim()&&r.empno===String(emp).trim());
   const acc=p=>db.accounts[p.company+'|'+p.empno];
   const ver=p=>{ const a=acc(p); return a&&a.pw ? 'v'+a.v : 'INIT'; };
   const profile=p=>{ const a=db.auth.find(x=>x.company===p.company&&x.empno===p.empno); let role='',sc='',sd='',st='';
-    if(a&&a.role==='HQ') role='HQ'; else if(a&&a.role==='HR'){ role='HR'; sc=a.scopeCompany||p.company; } else if(p.leader.includes('H')){ role='DIVHEAD'; sc=p.company; sd=p.division; } else if(p.leader.includes('Y')){ role='LEADER'; sc=p.company; sd=p.division; st=p.team; }
+    if(a&&a.role==='HQ') role='HQ'; else if(a&&a.role==='VIP') role='VIP'; else if(a&&a.role==='HR'){ role='HR'; sc=a.scopeCompany||p.company; } else if(p.leader.includes('H')){ role='DIVHEAD'; sc=p.company; sd=p.division; } else if(p.leader.includes('Y')){ role='LEADER'; sc=p.company; sd=p.division; st=p.team; }
     return {empno:p.empno,company:p.company,division:p.division,team:p.team,name:p.name,position:p.position,duty:p.duty,leader:p.leader,role,scopeCompany:sc,scopeDivision:sd,scopeTeam:st}; };
   const token=(p,must)=>'mock.'+[p.company,p.empno,ver(p),must?1:0].map(encodeURIComponent).join('.');
   function session(tk, allowMust){
@@ -712,7 +713,8 @@ const mock = (()=>{
     if(m==='1'&&!allowMust) throw apiError('비밀번호를 먼저 변경하세요','MUST_CHANGE');
     return profile(p);
   }
-  const scopeFn=a=>r=>a.role==='HQ'||(r.company===a.scopeCompany&&(a.role==='HR'||(r.division===a.scopeDivision&&(a.role==='DIVHEAD'||r.team===a.scopeTeam))));
+  const scopeFn=a=>r=>a.role==='HQ'||a.role==='VIP'||(r.company===a.scopeCompany&&(a.role==='HR'||(r.division===a.scopeDivision&&(a.role==='DIVHEAD'||r.team===a.scopeTeam))));
+  const notVip=r=>!db.auth.some(x=>x.role==='VIP'&&x.company===r.company&&x.empno===r.empno);
   const upsert=(arr,row,keys)=>{ const i=arr.findIndex(x=>keys.every(k=>String(x[k])===String(row[k]))); if(i>=0) arr[i]=row; else arr.push(row); };
   const H={
     login(b){
@@ -735,13 +737,14 @@ const mock = (()=>{
       return {token:token(p,false),mustChange:false,profile:profile(p)};
     },
     me(b){ const me=session(b.token); const mine=r=>r.company===me.company&&r.empno===me.empno;
-      return {profile:me,people:roster.filter(r=>!mine(r)).map(r=>({company:r.company,division:r.division,team:r.team,name:r.name})),
+      return {profile:me,people:roster.filter(r=>!mine(r)&&notVip(r)).map(r=>({company:r.company,division:r.division,team:r.team,name:r.name})),
         practice:db.practice.filter(mine),submissions:db.submissions.filter(mine),recommends:db.recommends.filter(mine),surveyDone:db.surveyPart.filter(mine).map(r=>r.campaign)}; },
     gallery(b){ session(b.token); const no=Number(b.campaign);
       return {submissions:db.submissions.filter(s=>s.campaign===no&&s.public).map(({ts,company,team,name,fields,link})=>({ts,company,team,name,fields,link})),
         recommends:db.recommends.filter(s=>s.campaign===no).map(({ts,targetCompany,targetTeam,targetName,reason,company})=>({ts,targetCompany,targetTeam,targetName,reason,company}))}; },
     write(action,b){
-      const me=session(b.token), no=Number(b.campaign), now=fmt(today())+' '+new Date().toTimeString().slice(0,5);
+      const me=session(b.token); if(me.role==='VIP') throw apiError('VIP 계정은 조회 전용이라 캠페인에 참여하지 않습니다');
+      const no=Number(b.campaign), now=fmt(today())+' '+new Date().toTimeString().slice(0,5);
       const base={ts:now,campaign:no,company:me.company,division:me.division,team:me.team,empno:me.empno,name:me.name};
       if(action==='practice') upsert(db.practice,{...base,checks:b.checks,note:b.note||''},['campaign','company','empno']);
       else if(action==='submit') db.submissions.push({...base,fields:JSON.stringify(b.fields),link:b.link||'',public:!!b.public});
@@ -761,7 +764,7 @@ const mock = (()=>{
       const no=Number(b.campaign), f=scopeFn(a), byNo=r=>r.campaign===no&&f(r);
       const lead=a.role==='LEADER'||a.role==='DIVHEAD';
       let sr=db.surveyResp.filter(byNo); { const cnt={}; sr.forEach(r=>{ const k=r.division+'|'+r.team; cnt[k]=(cnt[k]||0)+1; }); sr=sr.map(r=>lead&&cnt[r.division+'|'+r.team]<MIN_N?{...r,position:'',duty:'',q1:null,q2:null,q3:null,good:'',hard:''}:r); }
-      const rost=roster.filter(f);
+      const rost=roster.filter(f).filter(notVip);
       const cell={}, get=(c,r)=>{ const k=[c,r.company,r.division,r.team].join('|'); return cell[k]=cell[k]||{campaign:c,company:r.company,division:r.division,team:r.team,ppl:new Set(),participants:0,n:0,s1:0,s2:0,s3:0}; };
       [...db.practice,...db.submissions].filter(f).forEach(r=>{ const g=get(r.campaign,r); if(!g.ppl.has(r.empno)){ g.ppl.add(r.empno); g.participants++; } });
       db.surveyResp.filter(f).forEach(r=>{ const g=get(r.campaign,r); g.n++; g.s1+=r.q1; g.s2+=r.q2; g.s3+=r.q3; });
@@ -776,7 +779,7 @@ const mock = (()=>{
     },
     statusData(b){
       const me=session(b.token), co=me.company, dn=x=>x||'본부/실 미지정';
-      const size={}; roster.filter(r=>r.company===co).forEach(r=>{ const k=dn(r.division); size[k]=(size[k]||0)+1; });
+      const size={}; roster.filter(r=>r.company===co&&notVip(r)).forEach(r=>{ const k=dn(r.division); size[k]=(size[k]||0)+1; });
       const lab=x=>{ const k=dn(x); return size[k]>=3?k:SMALL_ORG; };
       const divN={}; Object.entries(size).forEach(([k,n])=>{ const l=n>=3?k:SMALL_ORG; divN[l]=(divN[l]||0)+n; });
       const cell={}, get=(c,l)=>cell[c+'|'+l]=cell[c+'|'+l]||{campaign:c,division:l,ppl:new Set(),participants:0,n:0,s1:0,s2:0,s3:0};
@@ -880,7 +883,7 @@ function setSession(s){
   if(s&&!s.mustChange) store.set('session',{token:s.token,profile:s.profile,mustChange:false}); else store.del('session');
   renderAcct();
 }
-function clearSession(){ api.clear(); state.fCo=state.fDiv=state.fTeam=state.sDiv=''; state.session=null; state.auth=null; state.people=[]; state.adminNo=null; state.adminTab='run'; store.del('session'); renderAcct(); }
+function clearSession(){ api.clear(); state.fCo=state.fDiv=state.fTeam=state.sDiv=''; state._vipLanded=false; state.session=null; state.auth=null; state.people=[]; state.adminNo=null; state.adminTab='run'; store.del('session'); renderAcct(); }
 const prof = () => state.session && state.session.profile;
 const peopleCos = () => [...new Set(state.people.map(r=>r.company))];
 const peopleTeams = co => [...new Set(state.people.filter(r=>r.company===co).map(r=>r.team))];
@@ -889,6 +892,7 @@ async function loadMe(){ const m=await api.call('me'); state.people=m.people; if
 function renderAcct(){
   const el=$('#acct'); if(!el) return; const p=prof();
   $('#navAdmin').hidden = !(p && p.role && !state.session.mustChange);
+  const vipNav = !!(p && p.role==='VIP'); ['join','survey'].forEach(k=>{ const el=document.querySelector(`.nav a[data-nav="${k}"]`); if(el) el.hidden=vipNav; });
   $('#navStatus').hidden = !(p && !state.session.mustChange && !p.role);   // 관리자 권한(인재경영실 · HR · 본부장 · 팀장)은 관리자 › 운영 현황 탭
   el.innerHTML = p && !state.session.mustChange
     ? `<span class="acct-name">${esc(p.name)}<span class="cap"> · ${esc(p.company)}</span></span><button class="btn ghost sm" data-act="logout">로그아웃</button>`
@@ -933,6 +937,7 @@ function openStory(no){
 function closeStory(){ const d=$('#storyDlg'); if(d.open) d.close(); }
 function maybeAutoStory(route){
   if(route!=='home'&&route!=='join') return;
+  if(state.auth&&state.auth.role==='VIP') return;
   if(state.session&&state.session.mustChange) return;
   const c=activeCampaign(); if(!c||store.get('story_'+c.no)) return;
   const img=new Image(); img.onload=()=>{ if(!$('#storyDlg').open&&!$('#confirmDlg').open) openStory(c.no); }; img.src=cardSrc(c.no,0);
@@ -1098,6 +1103,7 @@ function viewChangePw(){
 /* ===================== 화면: 참여하기 ===================== */
 async function viewJoin(){
   const g=gate(); if(g) return g;
+  if(state.auth&&state.auth.role==='VIP') return vipBox();
   const c=activeCampaign(); const n=nowInfo();
   if(!c){
     const nx = n.next ? CAMPAIGNS[n.next.no-1] : null;
@@ -1156,6 +1162,7 @@ function caseCard(s){
 /* ===================== 화면: Survey ===================== */
 async function viewSurvey(){
   const g=gate(); if(g) return g;
+  if(state.auth&&state.auth.role==='VIP') return vipBox();
   const s=surveyOpenFor();
   if(!s){
     const n=nowInfo(); const sch = n.phase==='run'? n.cur : n.next;
@@ -1246,6 +1253,7 @@ function viewGuide(){
   </div>`;
 }
 
+function vipBox(){ return emptyBox('VIP 계정은 조회 전용입니다','캠페인 참여 · Survey 대상이 아니며, 참여율 계산에서도 빠집니다. 그룹 전체 현황은 관리자 › 운영 현황에서 볼 수 있습니다.','<a class="btn" href="#admin">운영 현황 보기</a>'); }
 /* ===================== 화면: 운영 현황 (전 구성원 · 소속 회사 본부/실 단위) ===================== */
 const SMALL_ORG = '기타 (3명 미만 조직 합산)';
 async function viewStatus(){
@@ -1284,7 +1292,8 @@ async function statusSection(){
 }
 
 /* ===================== 화면: 관리자 ===================== */
-const ROLE_NAME={HQ:'인재경영실',HR:'그룹사 HR',DIVHEAD:'본부장',LEADER:'팀장'};
+const ROLE_NAME={HQ:'인재경영실',VIP:'VIP (조회 전용)',HR:'그룹사 HR',DIVHEAD:'본부장',LEADER:'팀장'};
+const ALL_SCOPE = a => a && (a.role==='HQ'||a.role==='VIP');   // 그룹 전체를 보는 권한
 async function viewAdmin(){
   const g=gate(); if(g) return g;
   if(!state.auth) return emptyBox('관리자 권한이 없습니다','관리자 화면은 인재경영실 · 그룹사 HR · 본부장 · 팀장만 볼 수 있습니다. 권한이 필요하면 인재경영실에 요청하세요.','<a class="btn" href="#join">캠페인 참여하기</a>');
@@ -1293,8 +1302,8 @@ async function viewAdmin(){
   const no=state.adminNo;
   const data = normOrg(await api.call('adminData',{campaign:no}));
   state.adminData=data;
-  const a=state.auth; const scope = a.role==='HQ'?'그룹 전체':a.role==='HR'?a.company:a.role==='DIVHEAD'?`${a.company} ${a.division}`:`${a.company} ${a.team}`;
-  const tabs=[['run','4주 운영'],['year','운영 현황']]; if(a.role==='HQ'||a.role==='HR') tabs.push(['manage','사례 · Survey 관리'],['accounts','비밀번호 초기화']); if(a.role==='HQ') tabs.push(['roster','명단 · 권한'],['settings','설정']); else if(a.role==='HR') tabs.push(['roster','명단 관리']);
+  const a=state.auth; const scope = ALL_SCOPE(a)?'그룹 전체':a.role==='HR'?a.company:a.role==='DIVHEAD'?`${a.company} ${a.division}`:`${a.company} ${a.team}`;
+  const tabs=[['run','4주 운영'],['year','운영 현황']]; if(a.role==='VIP'&&!state._vipLanded){ state._vipLanded=true; state.adminTab='year'; } if(a.role==='HQ'||a.role==='HR') tabs.push(['manage','사례 · Survey 관리'],['accounts','비밀번호 초기화']); if(a.role==='HQ') tabs.push(['roster','명단 · 권한'],['settings','설정']); else if(a.role==='HR') tabs.push(['roster','명단 관리']);
   if(!tabs.some(t=>t[0]===state.adminTab)) state.adminTab='run';
   let body='';
   if(state.adminTab==='year') body = (a.role==='LEADER'||a.role==='DIVHEAD') ? `<h2 class="h2" style="font-size:22px">${esc(a.role==='DIVHEAD'?'우리 본부/실 (팀 단위)':'우리 팀')}</h2>`+adminYear(data)+`<hr style="border:0;border-top:1px solid var(--subtle);margin:8px 0"><h2 class="h2" style="font-size:22px">${esc(a.company)} 전체 (본부/실 단위)</h2>`+await statusSection() : adminYear(data);
@@ -1442,15 +1451,15 @@ async function adminRoster(){
     </div>`:''}
   </section>
   ${isHQ?`<section class="card pad-lg stack" aria-labelledby="auT">
-    <div class="sec-h"><h2 class="h2" id="auT" style="font-size:22px">관리자 권한</h2><p class="h3t">인재경영실(HQ)은 그룹 전체, 그룹사 HR(HR)은 담당 그룹사를 봅니다. 팀장 · 본부장은 명단의 리더구분으로 자동 지정됩니다.</p></div>
+    <div class="sec-h"><h2 class="h2" id="auT" style="font-size:22px">관리자 권한</h2><p class="h3t">인재경영실(HQ)은 그룹 전체, 그룹사 HR(HR)은 담당 그룹사를 봅니다. VIP는 그룹 전체를 조회만 하며 캠페인 참여 · 참여율 계산에서 빠집니다. 팀장 · 본부장은 명단의 리더구분으로 자동 지정됩니다.</p></div>
     <div class="tbl-wrap"><table><thead><tr><th scope="col">성명</th><th scope="col">그룹사</th><th scope="col">사번</th><th scope="col">권한</th><th scope="col">담당 그룹사</th><th scope="col"><span class="skip">삭제</span></th></tr></thead><tbody>
-      ${info.auth.length?info.auth.map(u=>`<tr><td>${esc(u.name||'(명단에 없음)')}</td><td>${esc(u.company)}</td><td class="num">${esc(u.empno)}</td><td>${u.role==='HQ'?'인재경영실':'그룹사 HR'}</td><td>${esc(u.role==='HR'?(u.scopeCompany||u.company):'그룹 전체')}</td><td>${u.company===prof().company&&u.empno===prof().empno?'':`<button type="button" class="btn ghost sm" data-act="authDel" data-co="${esc(u.company)}" data-no="${esc(u.empno)}" data-name="${esc(u.name||u.empno)}">삭제</button>`}</td></tr>`).join(''):'<tr><td colspan="6" class="cap">지정된 권한이 없습니다</td></tr>'}
+      ${info.auth.length?info.auth.map(u=>`<tr><td>${esc(u.name||'(명단에 없음)')}</td><td>${esc(u.company)}</td><td class="num">${esc(u.empno)}</td><td>${u.role==='HQ'?'인재경영실':u.role==='VIP'?'VIP (조회 전용)':'그룹사 HR'}</td><td>${esc(u.role==='HR'?(u.scopeCompany||u.company):'그룹 전체')}</td><td>${u.company===prof().company&&u.empno===prof().empno?'':`<button type="button" class="btn ghost sm" data-act="authDel" data-co="${esc(u.company)}" data-no="${esc(u.empno)}" data-name="${esc(u.name||u.empno)}">삭제</button>`}</td></tr>`).join(''):'<tr><td colspan="6" class="cap">지정된 권한이 없습니다</td></tr>'}
     </tbody></table></div>
     <form class="form" data-form="authSet" novalidate aria-label="권한 추가">
       <div class="grid g2">
         <div class="field"><label for="auCo">그룹사</label><select id="auCo" name="company">${opt(cos,cos[0])}</select></div>
         <div class="field"><label for="auNo">사번<span class="req" aria-hidden="true">*</span></label><input type="text" id="auNo" name="empno" required aria-describedby="eAuNo"><span class="err" id="eAuNo" data-err="empno"></span></div>
-        <div class="field"><label for="auRole">권한</label><select id="auRole" name="role"><option value="HR">그룹사 HR</option><option value="HQ">인재경영실</option></select></div>
+        <div class="field"><label for="auRole">권한</label><select id="auRole" name="role"><option value="HR">그룹사 HR</option><option value="HQ">인재경영실</option><option value="VIP">VIP (조회 전용)</option></select></div>
         <div class="field"><label for="auScope">담당 그룹사 (HR · 비우면 소속 그룹사)</label><select id="auScope" name="scope">${opt(cos,'','소속 그룹사')}</select></div>
       </div>
       <div class="row between"><span class="status" id="auStatus" role="status"></span><button class="btn" type="submit">권한 저장</button></div>
@@ -1542,9 +1551,9 @@ function filterBar(d){
   const divs=f.co?uniq(d.roster.filter(r=>r.company===f.co).map(r=>r.division)):[];
   const teams=f.co&&f.div?uniq(d.roster.filter(r=>r.company===f.co&&r.division===f.div).map(r=>r.team)):[];
   const o=(list,sel)=>list.map(v=>`<option value="${esc(v)}"${v===sel?' selected':''}>${esc(v)}</option>`).join('');
-  const canReset = (a.role==='HQ'&&f.co) || (a.role==='HR'&&f.div) || f.team;
+  const canReset = (ALL_SCOPE(a)&&f.co) || (a.role==='HR'&&f.div) || f.team;
   return `<div class="filters" role="group" aria-label="조회 범위">
-    <div class="field"><label for="fCo">그룹사</label><select id="fCo" data-change="fCo" ${a.role!=='HQ'?'disabled aria-describedby="hfCo"':''}>${a.role==='HQ'?'<option value="">그룹 전체</option>':''}${o(cos,f.co)}</select>${a.role!=='HQ'?`<span class="help" id="hfCo">${a.role==='HR'?'담당 그룹사만':'소속 본부/실만'} 조회할 수 있습니다</span>`:''}</div>
+    <div class="field"><label for="fCo">그룹사</label><select id="fCo" data-change="fCo" ${!ALL_SCOPE(a)?'disabled aria-describedby="hfCo"':''}>${ALL_SCOPE(a)?'<option value="">그룹 전체</option>':''}${o(cos,f.co)}</select>${!ALL_SCOPE(a)?`<span class="help" id="hfCo">${a.role==='HR'?'담당 그룹사만':'소속 본부/실만'} 조회할 수 있습니다</span>`:''}</div>
     <div class="field"><label for="fDiv">본부/실</label><select id="fDiv" data-change="fDiv" ${f.co&&a.role!=='DIVHEAD'?'':'disabled'}><option value="">${f.co?'본부/실 전체':'그룹사를 먼저 고르세요'}</option>${o(divs,f.div)}</select></div>
     <div class="field"><label for="fTeam">팀</label><select id="fTeam" data-change="fTeam" ${f.div?'':'disabled'}><option value="">${f.div?'팀 전체':'본부/실을 먼저 고르세요'}</option>${o(teams,f.team)}</select></div>
     ${canReset?'<button type="button" class="btn ghost sm" data-act="fReset">범위 초기화</button>':''}
@@ -1929,7 +1938,9 @@ const FORMS={
       const r=await api.call('login',{company:f.elements.company.value,empno:f.elements.empno.value.trim(),password:f.elements.pw.value});
       state._lastCo=f.elements.company.value; store.set('lastCo',state._lastCo);
       state._curPw = r.mustChange ? f.elements.pw.value : null;
-      setSession(r); if(!r.mustChange) toast(`${r.profile.name}님, 반갑습니다`); render(true);
+      setSession(r); if(!r.mustChange) toast(`${r.profile.name}님, 반갑습니다`);
+      if(!r.mustChange && r.profile.role==='VIP' && location.hash!=='#admin'){ location.hash='admin'; return; }
+      render(true);
     }catch(e){ setErr(f,'pw', e.message); f.elements.pw.value=''; f.elements.pw.focus(); btn.disabled=false; btn.textContent='로그인'; }
   },
   async changePw(f){
@@ -1941,7 +1952,7 @@ const FORMS={
     ok=setErr(f,'next2', nx2&&nx2===nx?'':'새 비밀번호가 서로 다릅니다')&&ok;
     if(!ok){ f.querySelector('[aria-invalid="true"]').focus(); return; }
     const btn=f.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='저장하는 중…';
-    try{ const r=await api.call('changePassword',{current:cur,next:nx}); state._curPw=null; setSession(r); toast('비밀번호를 바꿨습니다'); render(true); }
+    try{ const r=await api.call('changePassword',{current:cur,next:nx}); state._curPw=null; setSession(r); toast('비밀번호를 바꿨습니다'); if(r.profile.role==='VIP'&&location.hash!=='#admin'){ location.hash='admin'; return; } render(true); }
     catch(e){ setErr(f, f.elements.current&&/현재/.test(e.message)?'current':'next', e.message); btn.disabled=false; btn.textContent='비밀번호 변경'; }
   },
   async companies(f){
