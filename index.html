@@ -543,10 +543,11 @@ const avg = arr => arr.length ? arr.reduce((a,b)=>a+Number(b),0)/arr.length : nu
 const f1 = v => v==null||isNaN(v) ? '—' : Number(v).toFixed(2);
 const two = n => pad(n);
 const key = (c,t,n) => `${c}|${t}|${n}`;
+const SKEY = CONFIG.SUPABASE_URL ? 'wb_' : 'wbdemo_';   // 데모 페이지는 운영 로그인 정보와 따로 저장 (같은 주소라 섞이지 않게)
 const store = {
-  get(k){ try{ return JSON.parse(localStorage.getItem('wb_'+k)); }catch(e){ return null; } },
-  set(k,v){ try{ localStorage.setItem('wb_'+k, JSON.stringify(v)); }catch(e){} },
-  del(k){ try{ localStorage.removeItem('wb_'+k); }catch(e){} }
+  get(k){ try{ return JSON.parse(localStorage.getItem(SKEY+k)); }catch(e){ return null; } },
+  set(k,v){ try{ localStorage.setItem(SKEY+k, JSON.stringify(v)); }catch(e){} },
+  del(k){ try{ localStorage.removeItem(SKEY+k); }catch(e){} }
 };
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.hidden=false; clearTimeout(toast._t); toast._t=setTimeout(()=>t.hidden=true,2600); }
 function confirmDlg(title, body, okLabel='확인'){
