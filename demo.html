@@ -356,6 +356,7 @@ button[aria-busy="true"]{cursor:progress}
       <a href="#join" data-nav="join">참여하기</a>
       <a href="#survey" data-nav="survey">Survey</a>
       <a href="#cases" data-nav="cases">사례</a>
+      <a href="#status" data-nav="status" id="navStatus" hidden>운영 현황</a>
       <a href="#admin" data-nav="admin" id="navAdmin" hidden>관리자</a>
     </nav>
     <button type="button" class="btn ghost sm theme-btn" id="themeBtn" data-act="theme"></button>
@@ -618,7 +619,7 @@ function apiError(msg, code){ const e=new Error(msg||'요청을 처리하지 못
 /* 서버가 붐빌 때(동시 실행 한도·잠금 대기) 잠시 뒤 자동으로 다시 시도합니다.
    - 다시 시도하는 경우: 서버가 '바쁨(BUSY)'이라고 답함, 서버 일시 오류(5xx · JSON 아님), 읽기 요청의 네트워크 오류
    - 저장 요청은 네트워크 오류 때 다시 보내지 않습니다(이미 저장됐을 수 있어 중복 방지). */
-const READ_ACTIONS = new Set(['bootstrap','me','gallery','adminData','rosterInfo','export']);
+const READ_ACTIONS = new Set(['bootstrap','me','gallery','adminData','statusData','rosterInfo','export']);
 const NO_RETRY = new Set(['visit','logError']);
 const sleep = ms => new Promise(r=>setTimeout(r,ms));
 async function remoteFetch(action, doFetch){
@@ -772,6 +773,17 @@ const mock = (()=>{
         practice:db.practice.filter(byNo),submissions:db.submissions.filter(byNo),recommends:db.recommends.filter(byNo),
         surveyPart:db.surveyPart.filter(byNo),surveyResp:sr,openings:db.openings.filter(byNo),ops:db.ops,annualDetail,myOpening};
     },
+    statusData(b){
+      const me=session(b.token), co=me.company, dn=x=>x||'본부/실 미지정';
+      const size={}; roster.filter(r=>r.company===co).forEach(r=>{ const k=dn(r.division); size[k]=(size[k]||0)+1; });
+      const lab=x=>{ const k=dn(x); return size[k]>=5?k:SMALL_ORG; };
+      const divN={}; Object.entries(size).forEach(([k,n])=>{ const l=n>=5?k:SMALL_ORG; divN[l]=(divN[l]||0)+n; });
+      const cell={}, get=(c,l)=>cell[c+'|'+l]=cell[c+'|'+l]||{campaign:c,division:l,ppl:new Set(),participants:0,n:0,s1:0,s2:0,s3:0};
+      [...db.practice,...db.submissions].filter(r=>r.company===co).forEach(r=>{ const g=get(r.campaign,lab(r.division)); if(!g.ppl.has(r.empno)){ g.ppl.add(r.empno); g.participants++; } });
+      db.surveyResp.filter(r=>r.company===co).forEach(r=>{ const g=get(r.campaign,lab(r.division)); g.n++; g.s1+=r.q1; g.s2+=r.q2; g.s3+=r.q3; });
+      return {company:co, today:fmt(today()), divisions:Object.entries(divN).sort((x,y)=>x[0]===SMALL_ORG?1:y[0]===SMALL_ORG?-1:x[0].localeCompare(y[0],'ko')).map(([division,n])=>({division,n})),
+        annual:Object.values(cell).map(({ppl,...g})=>g.n<MIN_N?{...g,s2:null}:g)};
+    },
     saveSettings(b){ const a=session(b.token); if(a.role!=='HQ') throw apiError('인재경영실 권한이 필요합니다'); db.settings={startDate:b.startDate,skipWeeks:b.skipWeeks}; return {saved:true}; },
     opsUpdate(b){ const a=session(b.token); if(a.role!=='HQ') throw apiError('인재경영실 권한이 필요합니다'); upsert(db.ops,{campaign:b.campaign,stage:b.stage,done:!!b.done,memo:b.memo||''},['campaign','stage']); return {saved:true}; },
     visit(b){ session(b.token); return {saved:true}; },
@@ -832,7 +844,7 @@ const mock = (()=>{
 
 /* 읽기 요청은 잠시 보관해 화면 전환 · 드롭다운 변경 때 서버를 다시 부르지 않습니다.
    저장(쓰기) 요청을 보내면 보관한 것을 모두 비워 바로 최신 데이터를 다시 읽습니다. */
-const READ_TTL = {me:5*60e3, gallery:60e3, adminData:5*60e3, rosterInfo:60e3};
+const READ_TTL = {me:5*60e3, gallery:60e3, adminData:5*60e3, statusData:60e3, rosterInfo:60e3};
 const apiCache = new Map();
 const clone = v => JSON.parse(JSON.stringify(v));
 const api = {
@@ -867,7 +879,7 @@ function setSession(s){
   if(s&&!s.mustChange) store.set('session',{token:s.token,profile:s.profile,mustChange:false}); else store.del('session');
   renderAcct();
 }
-function clearSession(){ api.clear(); state.fCo=state.fDiv=state.fTeam=''; state.session=null; state.auth=null; state.people=[]; state.adminNo=null; state.adminTab='run'; store.del('session'); renderAcct(); }
+function clearSession(){ api.clear(); state.fCo=state.fDiv=state.fTeam=state.sDiv=''; state.session=null; state.auth=null; state.people=[]; state.adminNo=null; state.adminTab='run'; store.del('session'); renderAcct(); }
 const prof = () => state.session && state.session.profile;
 const peopleCos = () => [...new Set(state.people.map(r=>r.company))];
 const peopleTeams = co => [...new Set(state.people.filter(r=>r.company===co).map(r=>r.team))];
@@ -876,6 +888,7 @@ async function loadMe(){ const m=await api.call('me'); state.people=m.people; if
 function renderAcct(){
   const el=$('#acct'); if(!el) return; const p=prof();
   $('#navAdmin').hidden = !(p && p.role && !state.session.mustChange);
+  $('#navStatus').hidden = !(p && !state.session.mustChange && p.role!=='HQ' && p.role!=='HR');   // 인재경영실 · 그룹사 HR은 관리자 › 운영 현황
   el.innerHTML = p && !state.session.mustChange
     ? `<span class="acct-name">${esc(p.name)}<span class="cap"> · ${esc(p.company)}</span></span><button class="btn ghost sm" data-act="logout">로그아웃</button>`
     : `<a class="btn sm" href="#login">로그인</a>`;
@@ -1232,6 +1245,39 @@ function viewGuide(){
   </div>`;
 }
 
+/* ===================== 화면: 운영 현황 (전 구성원 · 소속 회사 본부/실 단위) ===================== */
+const SMALL_ORG = '기타 (5명 미만 조직 합산)';
+async function viewStatus(){
+  const g=gate(); if(g) return g;
+  if(state.auth && (state.auth.role==='HQ'||state.auth.role==='HR')){ state.adminTab='year'; return `<div class="stack"><p class="muted">관리자 화면의 [운영 현황] 탭에서 팀 단위까지 볼 수 있습니다.</p><a class="btn" href="#admin">관리자 › 운영 현황 열기</a></div>`; }
+  const r=await api.call('statusData');
+  const co=r.company, divs=r.divisions||[];
+  const roster=[]; divs.forEach(x=>{ for(let i=0;i<x.n;i++) roster.push({company:co,division:x.division,team:''}); });
+  const annual=(r.annual||[]).map(x=>({...x,company:co,team:''}));
+  const d={roster,annualDetail:annual};
+  const names=divs.map(x=>x.division);
+  if(state.sDiv && !names.includes(state.sDiv)) state.sDiv='';
+  const f={co, div:state.sDiv||'', team:''};
+  const fd={roster:roster.filter(x=>!f.div||x.division===f.div), annualDetail:annual.filter(x=>!f.div||x.division===f.div)};
+  const n=nowInfo(); const no = n.phase==='run' ? n.cur.no : n.next ? n.next.no-1 : 13;
+  const camp=CAMPAIGNS.find(c=>c.no===no);
+  const cur = no>=1 ? divs.map(x=>{ const p=annual.filter(a=>Number(a.campaign)===no&&a.division===x.division).reduce((s,a)=>s+a.participants,0); return {division:x.division,n:x.n,p}; }) : [];
+  const tot=cur.reduce((s,x)=>s+x.n,0), totP=cur.reduce((s,x)=>s+x.p,0);
+  const t=api.fetchedAt('statusData',{}); const ago=!t?'':(m=>m<1?'방금 불러옴':m+'분 전 불러옴')(Math.floor((Date.now()-t)/60000));
+  const curHtml = no>=1 ? `<section class="card pad-lg stack" aria-labelledby="stCurT"><div class="sec-h"><h2 class="h2" id="stCurT" style="font-size:22px">${two(no)} ${esc(camp?camp.name:'')} · 본부/실별 참여율</h2><p class="h3t">${n.phase==='run'?'지금 진행 중인 캠페인':'가장 최근 캠페인'} · ${esc(co)} 전체 ${pct(totP,tot)}% (${totP} / ${tot}명)</p></div>
+    <div class="tbl-wrap"><table><caption class="skip">본부/실별 참여율</caption><thead><tr><th scope="col">본부/실</th><th scope="col" class="r">인원</th><th scope="col">참여율</th></tr></thead><tbody>
+    ${cur.map(x=>`<tr><td>${esc(x.division)}</td><td class="r num">${x.n}</td><td>${barCell(pct(x.p,x.n))}</td></tr>`).join('')}
+    </tbody></table></div></section>` : '';
+  return `<div class="stack" style="gap:24px">
+    <div class="row between" style="align-items:flex-end"><div class="sec-h"><span class="label">${esc(co)} · 본부/실 단위</span><h1 class="h2">운영 현황</h1></div>
+      <div class="row" style="gap:8px"><span class="cap num">${ago}</span><button type="button" class="btn sec2 sm" data-act="statusRefresh">새로고침</button></div></div>
+    <p class="cap">우리 회사의 캠페인 참여 현황을 본부/실 단위로 집계해 보여 줍니다. 개인별 참여 여부는 보이지 않으며, 5명 미만 본부/실은 '기타'로 합쳐 표시합니다.</p>
+    ${curHtml}
+    <div class="filters" role="group" aria-label="조회 범위"><div class="field"><label for="sDiv">본부/실</label><select id="sDiv" data-change="sDiv"><option value="">${esc(co)} 전체</option>${names.map(v=>`<option value="${esc(v)}"${v===f.div?' selected':''}>${esc(v)}</option>`).join('')}</select></div></div>
+    ${yearBody(fd, f.div?`${co} · ${f.div}`:co)}
+  </div>`;
+}
+
 /* ===================== 화면: 관리자 ===================== */
 const ROLE_NAME={HQ:'인재경영실',HR:'그룹사 HR',DIVHEAD:'본부장',LEADER:'팀장'};
 async function viewAdmin(){
@@ -1243,7 +1289,7 @@ async function viewAdmin(){
   const data = normOrg(await api.call('adminData',{campaign:no}));
   state.adminData=data;
   const a=state.auth; const scope = a.role==='HQ'?'그룹 전체':a.role==='HR'?a.company:a.role==='DIVHEAD'?`${a.company} ${a.division}`:`${a.company} ${a.team}`;
-  const tabs=[['run','4주 운영'],['year','연간 현황']]; if(a.role==='HQ'||a.role==='HR') tabs.push(['manage','사례 · Survey 관리'],['accounts','비밀번호 초기화']); if(a.role==='HQ') tabs.push(['roster','명단 · 권한'],['settings','설정']); else if(a.role==='HR') tabs.push(['roster','명단 관리']);
+  const tabs=[['run','4주 운영']]; if(a.role==='HQ'||a.role==='HR') tabs.push(['year','운영 현황']);   // 팀장 · 본부장은 상단 [운영 현황] 메뉴(소속 회사 본부/실 단위) if(a.role==='HQ'||a.role==='HR') tabs.push(['manage','사례 · Survey 관리'],['accounts','비밀번호 초기화']); if(a.role==='HQ') tabs.push(['roster','명단 · 권한'],['settings','설정']); else if(a.role==='HR') tabs.push(['roster','명단 관리']);
   if(!tabs.some(t=>t[0]===state.adminTab)) state.adminTab='run';
   let body='';
   if(state.adminTab==='year') body=adminYear(data);
@@ -1682,8 +1728,9 @@ ${c.no<13?`다음 캠페인 「${CAMPAIGNS[c.no].slogan}」은 ${md(state.schedu
     ${state.auth.role==='HQ'?`<form class="form" data-form="memo" aria-labelledby="mmT"><label class="flabel" id="mmT" for="mmText">다음 캠페인 반영 메모</label><textarea id="mmText" name="memo" style="min-height:200px" placeholder="예: C사는 층간 이동이 적어 팀 회의 안에서 실천하도록 안내">${esc(memoOp?.memo||'')}</textarea><div class="row between"><span class="status" id="mmStatus" role="status"></span><button class="btn sm" type="submit">메모 저장</button></div></form>`:memoOp?.memo?`<div class="well"><b>인재경영실 반영 메모</b><p class="muted">${esc(memoOp.memo)}</p></div>`:''}
   </div>`;
 }
-function adminYear(d){
-  const f=curFilter(), fd=filterData(d,f), target=fd.roster.length;
+function adminYear(d){ const f=curFilter(); return filterBar(d)+yearBody(filterData(d,f), scopeText(f)); }
+function yearBody(fd, scopeLabel){
+  const target=fd.roster.length;
   const rows=CAMPAIGNS.map(c=>{ const x=fd.annualDetail.filter(r=>Number(r.campaign)===c.no); const n=x.reduce((a,r)=>a+r.n,0);
     const hasQ2=x.every(r=>r.s2!=null);
     return {campaign:c.no,target,participants:x.reduce((a,r)=>a+r.participants,0),surveyN:n,
@@ -1691,7 +1738,7 @@ function adminYear(d){
   const y=v=>pt+(h-pt-pb)*(1-v/100);
   const bars=rows.map((r,i)=>{ const p=pct(r.participants,r.target); const x=pl+i*bw+bw*.2; return `<rect x="${x.toFixed(1)}" y="${y(p).toFixed(1)}" width="${(bw*.6).toFixed(1)}" height="${(h-pb-y(p)).toFixed(1)}" rx="3" fill="var(--accent)"><title>${two(r.campaign)} 참여율 ${p}%</title></rect>${r.participants?`<text x="${(x+bw*.3).toFixed(1)}" y="${(y(p)-5).toFixed(1)}" text-anchor="middle" font-size="11" fill="var(--text-2)">${p}%</text>`:''}<text x="${(x+bw*.3).toFixed(1)}" y="${h-10}" text-anchor="middle" font-size="11" fill="var(--text-3)">${two(r.campaign)}</text>`; }).join('');
   const grid=[0,25,50,75,100].map(v=>`<line x1="${pl}" x2="${w-pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--subtle)"/><text x="${pl-6}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="var(--text-3)">${v}</text>`).join('');
-  return filterBar(d)+`<section class="card pad-lg stack" aria-labelledby="yrT"><div class="sec-h"><h2 class="h2" id="yrT" style="font-size:22px">캠페인별 참여율 <span class="cap">${esc(scopeText(f))} · 대상 ${target}명</span></h2><p class="h3t">실천 체크 또는 결과물을 남긴 인원 ÷ 명단 인원</p></div>
+  return `<section class="card pad-lg stack" aria-labelledby="yrT"><div class="sec-h"><h2 class="h2" id="yrT" style="font-size:22px">캠페인별 참여율 <span class="cap">${esc(scopeLabel)} · 대상 ${target}명</span></h2><p class="h3t">실천 체크 또는 결과물을 남긴 인원 ÷ 명단 인원</p></div>
     <div style="overflow-x:auto"><svg viewBox="0 0 ${w} ${h}" width="100%" style="min-width:560px;max-width:100%" role="img" aria-label="13개 캠페인 참여율 막대그래프">${grid}${bars}</svg></div></section>
   <div class="tbl-wrap"><table><caption class="skip">캠페인별 연간 지표</caption><thead><tr><th scope="col">No</th><th scope="col">캠페인</th><th scope="col">참여율</th><th scope="col" class="r">Survey 응답</th><th scope="col" class="r">① 실천</th><th scope="col" class="r">② 리더</th><th scope="col" class="r">③ 효과</th></tr></thead><tbody>
   ${rows.map(r=>{const c=CAMPAIGNS[r.campaign-1];const st=statusOf(r.campaign);return `<tr class="${st==='run'?'cur':''}"><td class="num"><b>${two(r.campaign)}</b></td><td>${esc(c.name)}</td><td>${st==='plan'?'<span class="cap">예정</span>':barCell(pct(r.participants,r.target))}</td><td class="r num">${r.surveyN||'—'}</td><td class="r num">${f1(r.q1)}</td><td class="r num">${r.q2==null&&r.surveyN?'<span class="cap">비공개</span>':f1(r.q2)}</td><td class="r num">${f1(r.q3)}</td></tr>`;}).join('')}
@@ -1722,7 +1769,7 @@ function adminSettings(d){
 }
 
 /* ===================== 라우터 ===================== */
-const ROUTES={home:viewHome,campaigns:viewCampaigns,join:viewJoin,survey:viewSurvey,cases:viewCases,guide:viewGuide,admin:viewAdmin,login:()=>gate()||viewHome()};
+const ROUTES={home:viewHome,campaigns:viewCampaigns,join:viewJoin,survey:viewSurvey,cases:viewCases,guide:viewGuide,status:viewStatus,admin:viewAdmin,login:()=>gate()||viewHome()};
 async function render(focus){
   const h=(location.hash||'#home').slice(1); const main=$('#main');
   let route=h, fn;
@@ -1752,6 +1799,7 @@ $('#storyDlg').addEventListener('click',e=>{ if(e.target===e.currentTarget) clos
 const ACTIONS={
   reload(){ render(); },
   adminRefresh(){ api.clear(); toast('최신 데이터를 불러옵니다'); render(); },
+  statusRefresh(){ api.clear(); toast('최신 데이터를 불러옵니다'); render(); },
   fReset(){ state.fCo=state.fDiv=state.fTeam=''; render(); },
   privacy(){ $('#privBody').innerHTML=privacyHtml(); $('#privDlg').showModal(); },
   privClose(){ $('#privDlg').close(); },
@@ -1810,6 +1858,7 @@ const CHANGES={
   fCo(e){ state.fCo=e.target.value; state.fDiv=''; state.fTeam=''; render(); },
   fDiv(e){ state.fDiv=e.target.value; state.fTeam=''; render(); },
   fTeam(e){ state.fTeam=e.target.value; render(); },
+  sDiv(e){ state.sDiv=e.target.value; render(); },
   galleryCo(e){ state.galleryCo=e.target.value; render(); },
   adminNo(e){ state.adminNo=Number(e.target.value); state.adminStage=null; render(); },
   stStart(e){ state._start=e.target.value; render(); },
@@ -1980,7 +2029,7 @@ function privacyHtml(){
   return `<dl>
     <dt>수집 항목</dt><dd>인재경영실이 등록한 명단(그룹사, 사번, 성명, 본부/실, 팀, 직위, 직책, 리더 구분)과 앱에서 입력한 내용(실천 체크, 결과물, 동료 추천, 리더 오프닝, Survey 응답, 접속일)</dd>
     <dt>이용 목적</dt><dd>'27 MVC 가치체계 내재화 캠페인 운영, 참여 현황 집계, 우수 사례 공유</dd>
-    <dt>열람 범위</dt><dd>인재경영실(그룹 전체), 그룹사 HR(담당 그룹사), 본부장·팀장(자기 본부/실·팀 집계)</dd>
+    <dt>열람 범위</dt><dd>인재경영실(그룹 전체), 그룹사 HR(담당 그룹사), 본부장·팀장(자기 본부/실·팀 집계). 전 구성원은 [운영 현황]에서 소속 그룹사의 본부/실 단위 참여율과 Survey 평균만 볼 수 있습니다(개인별 참여 여부는 보이지 않으며, 5명 미만 본부/실은 합산 표시).</dd>
     <dt>공개되는 것</dt><dd>결과물은 '공개'를 고른 경우에만 사례 화면에 이름과 함께 보입니다. 동료 추천은 추천받은 사람의 이름과 추천 이유가 사례 화면에 보입니다.</dd>
     <dt>Survey</dt><dd>응답은 이름 · 사번과 분리해 저장합니다. 응답이 3명 미만인 팀은 리더 관련 점수를 보여주지 않습니다.</dd>
     <dt>보관 기간</dt><dd>${esc(CONFIG.KEEP||'[보관 기간 확정 후 기입]')}. 기간이 지나면 지체 없이 파기합니다.</dd>
