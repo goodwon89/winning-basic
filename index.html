@@ -662,6 +662,7 @@ const mock = (()=>{
   const hq=roster.find(r=>r.company==='데모 A사'&&r.team==='경영지원팀'&&!r.leader);
   const hr=roster.find(r=>r.company==='데모 B사'&&r.leader==='Y');   // 그룹사 HR 겸 팀장 (겸직 검증용)
   const lead=roster.find(r=>r.company==='데모 A사'&&r.team==='리테일영업팀'&&r.leader==='Y');
+  { const rk=roster.find(r=>r.company==='데모 A사'&&r.team==='리스크관리팀'&&r.leader==='Y'); if(rk){ rk.leader=''; rk.duty='팀원'; } lead.extraTeams=[{d:'영업본부',t:'리스크관리팀'}]; }   // 데모: 팀장 A1016이 리스크관리팀도 겸직
   const fresh=roster.find(r=>r.company==='데모 C사'&&!r.leader);
   const divhead=roster.find(r=>r.company==='데모 A사'&&r.division==='영업본부'&&r.leader==='H');
   const DEMO_PW='demo1234';
@@ -703,7 +704,8 @@ const mock = (()=>{
   const ver=p=>{ const a=acc(p); return a&&a.pw ? 'v'+a.v : 'INIT'; };
   const profile=p=>{ const a=db.auth.find(x=>x.company===p.company&&x.empno===p.empno); let role='',sc='',sd='',st='';
     if(a&&a.role==='HQ') role='HQ'; else if(a&&a.role==='VIP') role='VIP'; else if(a&&a.role==='HR'){ role='HR'; sc=a.scopeCompany||p.company; } else if(p.leader.includes('H')){ role='DIVHEAD'; sc=p.company; sd=p.division; } else if(p.leader.includes('Y')){ role='LEADER'; sc=p.company; sd=p.division; st=p.team; }
-    return {empno:p.empno,company:p.company,division:p.division,team:p.team,name:p.name,position:p.position,duty:p.duty,leader:p.leader,role,scopeCompany:sc,scopeDivision:sd,scopeTeam:st}; };
+    const teams=p.leader.includes('Y')?[{d:p.division,t:p.team},...(p.extraTeams||[])]:[];
+    return {empno:p.empno,company:p.company,division:p.division,team:p.team,name:p.name,position:p.position,duty:p.duty,leader:p.leader,role,scopeCompany:sc,scopeDivision:sd,scopeTeam:st,teams}; };
   const token=(p,must)=>'mock.'+[p.company,p.empno,ver(p),must?1:0].map(encodeURIComponent).join('.');
   function session(tk, allowMust){
     const f=String(tk||'').split('.'); if(f[0]!=='mock'||f.length!==5) throw apiError('로그인이 필요합니다','AUTH');
@@ -713,7 +715,7 @@ const mock = (()=>{
     if(m==='1'&&!allowMust) throw apiError('비밀번호를 먼저 변경하세요','MUST_CHANGE');
     return profile(p);
   }
-  const scopeFn=a=>r=>a.role==='HQ'||a.role==='VIP'||(r.company===a.scopeCompany&&(a.role==='HR'||(r.division===a.scopeDivision&&(a.role==='DIVHEAD'||r.team===a.scopeTeam))));
+  const scopeFn=a=>r=>a.role==='HQ'||a.role==='VIP'||(r.company===a.scopeCompany&&(a.role==='HR'||(r.division===a.scopeDivision&&(a.role==='DIVHEAD'||r.team===a.scopeTeam))||(a.teams||[]).some(x=>x.d===r.division&&x.t===r.team)));
   const notVip=r=>!db.auth.some(x=>x.role==='VIP'&&x.company===r.company&&x.empno===r.empno);
   const upsert=(arr,row,keys)=>{ const i=arr.findIndex(x=>keys.every(k=>String(x[k])===String(row[k]))); if(i>=0) arr[i]=row; else arr.push(row); };
   const H={
@@ -755,7 +757,8 @@ const mock = (()=>{
         db.surveyResp.push({ts:fmt(today()),campaign:no,company:me.company,division:me.division,team:me.team,position:b.position,duty:b.duty,q1:b.q1,q2:b.q2,q3:b.q3,good:b.good||'',hard:b.hard||''});
       } else if(action==='opening'){
         if(!me.leader.includes('Y')) throw apiError('명단에서 팀장으로 지정된 사람만 등록할 수 있습니다');
-        upsert(db.openings,{ts:now,campaign:no,company:me.company,division:me.division,team:me.team,leader:me.name,plan:b.plan,promise:b.promise,cycle:b.cycle,due:b.due},['campaign','company','division','team']);
+        const od=b.division||me.division, ot=b.team||me.team; if(!(me.teams||[]).some(x=>x.d===od&&x.t===ot)) throw apiError('본인이 팀장인 팀만 등록할 수 있습니다');
+        upsert(db.openings,{ts:now,campaign:no,company:me.company,division:od,team:ot,leader:me.name,plan:b.plan,promise:b.promise,cycle:b.cycle,due:b.due},['campaign','company','division','team']);
       }
       return {saved:true};
     },
@@ -775,7 +778,7 @@ const mock = (()=>{
       const visits=rost.filter(r=>hsh(r.empno)%10<8||did.has(r.company+'|'+r.empno)).map(r=>({company:r.company,division:r.division,team:r.team,last:fmt(addD(td,-(hsh(r.empno+'d')%10))),inNo:did.has(r.company+'|'+r.empno)||hsh(r.empno+'|'+no)%10<6}));
       return {role:a.role,company:a.scopeCompany,team:a.scopeTeam,settings:db.settings,roster:rost.map(({initPw,...r})=>r),visits,today:fmt(td),
         practice:db.practice.filter(byNo),submissions:db.submissions.filter(byNo),recommends:db.recommends.filter(byNo),
-        surveyPart:db.surveyPart.filter(byNo),surveyResp:sr,openings:db.openings.filter(byNo),ops:db.ops,annualDetail,myOpening};
+        surveyPart:db.surveyPart.filter(byNo),surveyResp:sr,openings:db.openings.filter(byNo),ops:db.ops,annualDetail,myOpening,myOpenings:db.openings.filter(o=>o.campaign===no&&o.company===a.company&&(a.teams||[]).some(x=>x.d===o.division&&x.t===o.team))};
     },
     statusData(b){
       const me=session(b.token), co=me.company, dn=x=>x||'본부/실 미지정';
@@ -801,8 +804,15 @@ const mock = (()=>{
       if(a.role==='HR'&&cos.some(c=>c!==a.scopeCompany)) throw apiError('담당 그룹사 명단만 올릴 수 있습니다');
       if(b.mode==='replace'&&cos.includes(a.company)&&!rows.some(r=>r.company===a.company&&r.empno===a.empno)) throw apiError('올리는 명단에 본인이 없습니다. 본인이 빠지면 관리자 화면에 들어올 수 없습니다');
       let ins=0,upd=0,rem=0; const lc=s=>{ const u=String(s||'').toUpperCase(); return (/본부장|H/.test(u)?'H':'')+(/팀장|Y/.test(u)?'Y':''); };
-      rows.forEach(r=>{ const o={company:r.company,empno:r.empno,name:r.name,division:r.division||'본부/실 미지정',team:r.team||(lc(r.leader)==='H'?'본부 직속':'팀 미지정'),position:r.position||'',duty:r.duty||'',leader:lc(r.leader),initPw:r.initPw||''};
-        const i=roster.findIndex(x=>x.company===o.company&&x.empno===o.empno); if(i>=0){ roster[i]=o; upd++; } else { roster.push(o); ins++; } });
+      const pool=[...roster,...rows.map(r=>({company:r.company,division:r.division||'본부/실 미지정',team:r.team||'팀 미지정'}))];
+      const resolve=r=>splitExtra(r.extraTeams).map(x=>{ if(!lc(r.leader).includes('Y')) throw apiError(`겸직 팀은 리더구분이 팀장 또는 본부장/팀장(겸직)인 사람만 적을 수 있습니다: ${r.company} ${r.name}`);
+        const m=[...new Set(pool.filter(p=>p.company===r.company&&p.team===x.t&&(!x.d||p.division===x.d)).map(p=>p.division))];
+        if(!m.length) throw apiError(`겸직 팀을 명단에서 찾을 수 없습니다: ${r.company} ${r.name}(${x.t})`); if(m.length>1) throw apiError(`같은 이름의 팀이 여러 본부/실에 있습니다: ${r.company} ${r.name}(${x.t}). '본부/실 > 팀'으로 적어 주세요`);
+        return {d:m[0],t:x.t}; });
+      const ext=rows.map(r=>b.hasExtra?resolve(r):null);
+      rows.forEach((r,j)=>{ const o={company:r.company,empno:r.empno,name:r.name,division:r.division||'본부/실 미지정',team:r.team||(lc(r.leader)==='H'?'본부 직속':'팀 미지정'),position:r.position||'',duty:r.duty||'',leader:lc(r.leader),initPw:r.initPw||''};
+        const i=roster.findIndex(x=>x.company===o.company&&x.empno===o.empno); o.extraTeams=(ext[j]||(i>=0?roster[i].extraTeams:[])||[]).filter(x=>!(x.d===o.division&&x.t===o.team));
+        if(i>=0){ roster[i]=o; upd++; } else { roster.push(o); ins++; } });
       if(b.mode==='replace'){ for(let i=roster.length-1;i>=0;i--){ if(cos.includes(roster[i].company)&&!rows.some(r=>r.company===roster[i].company&&r.empno===roster[i].empno)){ roster.splice(i,1); rem++; } } }
       return {inserted:ins,updated:upd,removed:rem,total:roster.length}; },
     authSet(b){ const a=session(b.token); if(a.role!=='HQ') throw apiError('인재경영실 권한이 필요합니다');
@@ -879,11 +889,11 @@ function setSession(s){
   if(!state.session || !s || state.session.token!==s.token) api.clear();
   state.session=s;
   const p=s&&s.profile;
-  state.auth = p&&p.role ? {role:p.role, company:p.scopeCompany, division:p.scopeDivision, team:p.scopeTeam} : null;
+  state.auth = p&&p.role ? {role:p.role, company:p.scopeCompany, division:p.scopeDivision, team:p.scopeTeam, teams:p.teams||[]} : null;
   if(s&&!s.mustChange) store.set('session',{token:s.token,profile:s.profile,mustChange:false}); else store.del('session');
   renderAcct();
 }
-function clearSession(){ api.clear(); state.fCo=state.fDiv=state.fTeam=state.sDiv=''; state._vipLanded=false; state.session=null; state.auth=null; state.people=[]; state.adminNo=null; state.adminTab='run'; store.del('session'); renderAcct(); }
+function clearSession(){ api.clear(); state.fCo=state.fDiv=state.fTeam=state.sDiv=state.opTeam=''; state._vipLanded=false; state.session=null; state.auth=null; state.people=[]; state.adminNo=null; state.adminTab='run'; store.del('session'); renderAcct(); }
 const prof = () => state.session && state.session.profile;
 const peopleCos = () => [...new Set(state.people.map(r=>r.company))];
 const peopleTeams = co => [...new Set(state.people.filter(r=>r.company===co).map(r=>r.team))];
@@ -1374,7 +1384,7 @@ function adminAccounts(){
   </form>`;
 }
 /* ===================== 관리자: 명단 · 권한 · 내려받기 (인재경영실) ===================== */
-const ROSTER_COLS=[['company','그룹사'],['empno','사번'],['name','성명'],['division','본부/실'],['team','팀'],['position','직위'],['duty','직책'],['leader','리더구분'],['initPw','초기비밀번호']];
+const ROSTER_COLS=[['company','그룹사'],['empno','사번'],['name','성명'],['division','본부/실'],['team','팀'],['position','직위'],['duty','직책'],['leader','리더구분'],['initPw','초기비밀번호'],['extraTeams','겸직 팀']];
 // 리더구분: 양식 표기(본부장(실장) · 팀장 · 본부장/팀장(겸직))를 서버가 읽는 표준값(본부장 · 팀장 · 본부장/팀장)으로 바꿉니다
 const LEADER_LABELS='팀장 · 본부장(실장) · 본부장/팀장(겸직)';
 function normLeader(v){ const s=String(v||'').replace(/\s/g,'').toUpperCase(); if(!s) return '';
@@ -1383,7 +1393,7 @@ function normLeader(v){ const s=String(v||'').replace(/\s/g,'').toUpperCase(); i
   if(['팀장','Y'].includes(s)) return '팀장';
   return null; }
 function rosterKey(h){ h=String(h||'').replace(/\s/g,'');
-  if(/리더/.test(h)) return 'leader'; if(/비밀번호/.test(h)) return 'initPw'; if(/그룹사|계열사|회사/.test(h)) return 'company'; if(/사번/.test(h)) return 'empno';
+  if(/리더/.test(h)) return 'leader'; if(/겸직/.test(h)) return 'extraTeams'; if(/비밀번호/.test(h)) return 'initPw'; if(/그룹사|계열사|회사/.test(h)) return 'company'; if(/사번/.test(h)) return 'empno';
   if(/성명|이름/.test(h)) return 'name'; if(/직위/.test(h)) return 'position'; if(/직책/.test(h)) return 'duty'; if(/^본부/.test(h)) return 'division'; if(/^팀/.test(h)) return 'team'; return null; }
 /* 엑셀에서 복사한 표(탭으로 구분)를 읽어 검사합니다. */
 function parseRoster(text){
@@ -1392,6 +1402,8 @@ function parseRoster(text){
   let cols=ROSTER_COLS.map(c=>c[0]), start=0;
   const head=lines[0].split('\t');
   if(head.some(h=>/사번/.test(h))){ cols=head.map(rosterKey); start=1; }
+  // 겸직 팀 칸이 있는 양식으로 올렸을 때만 겸직 팀을 바꿉니다(예전 9칸 양식이면 기존 겸직 팀 유지)
+  const hasExtra = start ? cols.includes('extraTeams') : lines.some(l=>l.split('\t').length>=10);
   const rows=[], errors=[], warns=[], seen=new Map();
   lines.slice(start).forEach((l,i)=>{
     const cells=l.split('\t'), o={}; cols.forEach((k,j)=>{ if(k) o[k]=String(cells[j]??'').trim(); });
@@ -1403,9 +1415,12 @@ function parseRoster(text){
     const k=o.company+'|'+o.empno; if(seen.has(k)) errors.push(`${ln}행: ${o.company} 사번 ${o.empno}가 ${seen.get(k)}행과 겹칩니다`); else seen.set(k,ln);
     if(!o.position||!o.duty) errors.push(`${ln}행: ${o.name}님의 ${!o.position&&!o.duty?'직위 · 직책이':!o.position?'직위가':'직책이'} 비어 있습니다${o.duty?'':" (팀원은 직책에 '팀원'으로 적습니다)"}`);
     const lv=normLeader(o.leader); if(lv===null) errors.push(`${ln}행: 리더구분 '${o.leader}'은(는) ${LEADER_LABELS} 중 하나로 고르거나 비워 두세요`); else o.leader=lv;
+    if(o.extraTeams && !/팀장/.test(o.leader||'')) errors.push(`${ln}행: ${o.name}님은 겸직 팀이 적혀 있지만 리더구분이 팀장이 아닙니다 (겸직 팀은 팀장 · 본부장/팀장(겸직)만 적습니다)`);
     rows.push(o);
   });
   const leaders={}; rows.forEach(r=>{ const lc=r.leader.replace(/\s/g,''); if(/팀장|Y/.test(lc)&&r.team){ const k=`${r.company} · ${r.division||'본부/실 미지정'} · ${r.team}`; leaders[k]=(leaders[k]||0)+1; } });
+  // 겸직 팀: 같은 파일 안의 팀이면 '팀장 있음'으로 봅니다(이미 올린 명단의 팀은 올릴 때 서버가 확인)
+  let extraN=0; rows.forEach(r=>{ splitExtra(r.extraTeams).forEach(x=>{ extraN++; const hit=rows.find(q=>q.company===r.company&&q.team===x.t&&(!x.d||(q.division||'본부/실 미지정')===x.d)); if(hit){ const k=`${hit.company} · ${hit.division||'본부/실 미지정'} · ${hit.team}`; leaders[k]=leaders[k]||1; } }); });
   Object.entries(leaders).filter(([,n])=>n>1).forEach(([k,n])=>warns.push(`${k}: 팀장이 ${n}명입니다`));
   const teams=new Set(rows.filter(r=>r.team).map(r=>`${r.company} · ${r.division||'본부/실 미지정'} · ${r.team}`));
   const noLead=[...teams].filter(t=>!leaders[t]);
@@ -1413,8 +1428,9 @@ function parseRoster(text){
   Object.keys(byCo).filter(c=>!state.companies.includes(c)).forEach(c=>errors.unshift(`그룹사 이름 '${c}'이(가) 등록된 이름과 다릅니다 (${byCo[c]}명). 등록된 이름: ${state.companies.join(', ')}`));
   const a=state.auth; if(a&&a.role==='HR'){ const other=Object.keys(byCo).filter(c=>c!==a.company); if(other.length) errors.unshift(`담당 그룹사(${a.company}) 명단만 올릴 수 있습니다. 다른 그룹사: ${other.join(', ')}`); }
   const newCo=[];
-  return {rows,errors,warns,noLead,byCo,newCo,mapped:cols.filter(Boolean)};
+  return {rows,errors,warns,noLead,byCo,newCo,mapped:cols.filter(Boolean),hasExtra,extraN};
 }
+function splitExtra(v){ return String(v||'').split(/\s*[,，;]\s*/).map(x=>x.trim()).filter(Boolean).map(x=>x.includes('>')?{d:x.split('>')[0].trim(),t:x.split('>').slice(1).join('>').trim()}:{d:'',t:x}); }
 async function adminRoster(){
   const info=await api.call('rosterInfo'); const pv=state._rosterPv; const isHQ=state.auth.role==='HQ';
   const tot=info.companies.reduce((t,c)=>({people:t.people+c.people,teams:t.teams+c.teams,leaders:t.leaders+c.leaders,heads:t.heads+c.heads,activated:t.activated+c.activated}),{people:0,teams:0,leaders:0,heads:0,activated:0});
@@ -1434,12 +1450,13 @@ async function adminRoster(){
       <input type="file" id="rosterFile" accept=".xlsx,.xls,.csv" data-change="rosterFile" class="file-in" aria-describedby="hRf">
       <label class="btn" for="rosterFile" style="cursor:pointer">엑셀 파일 올리기</label>
     </div>
-    <p class="help" id="hRf">양식의 '명단' 시트를 읽습니다. ${isHQ?'여러 그룹사 파일은 한 파일로 합치거나 파일마다 차례로 올리면 됩니다.':'담당 그룹사 명단만 올릴 수 있습니다.'} 그룹사 이름은 ${state.companies.map(esc).join(' · ')} 중 하나로 적습니다. <b>필수: 그룹사 · 사번 · 성명 · 직위 · 직책</b> · 리더구분: ${LEADER_LABELS} (해당 없으면 비움).${state._rosterFile?` · 읽은 파일: <b>${esc(state._rosterFile)}</b>`:''}</p>
+    <p class="help" id="hRf">양식의 '명단' 시트를 읽습니다. ${isHQ?'여러 그룹사 파일은 한 파일로 합치거나 파일마다 차례로 올리면 됩니다.':'담당 그룹사 명단만 올릴 수 있습니다.'} 그룹사 이름은 ${state.companies.map(esc).join(' · ')} 중 하나로 적습니다. <b>필수: 그룹사 · 사번 · 성명 · 직위 · 직책</b> · 리더구분: ${LEADER_LABELS} (해당 없으면 비움) · <b>겸직 팀</b>: 팀장이 다른 팀도 맡으면 그 팀 이름을 적습니다(여러 팀은 쉼표, 같은 이름 팀이 여러 본부/실에 있으면 '본부/실 > 팀').${state._rosterFile?` · 읽은 파일: <b>${esc(state._rosterFile)}</b>`:''}</p>
     <details${state._rosterText&&!state._rosterFile?' open':''}><summary class="cap" style="cursor:pointer">또는 엑셀에서 복사해 붙여넣기</summary>
-    <div class="field" style="margin-top:10px"><label for="rosterPaste">명단 붙여넣기</label><textarea id="rosterPaste" style="min-height:160px;font-family:ui-monospace,monospace;font-size:13px" placeholder="그룹사&#9;사번&#9;성명&#9;본부/실&#9;팀&#9;직위&#9;직책&#9;리더구분&#9;초기비밀번호" aria-describedby="hRp">${esc(state._rosterText||'')}</textarea><span class="help" id="hRp">머리글이 있으면 열 순서가 달라도 됩니다. 머리글이 없으면 양식 순서(그룹사 · 사번 · 성명 · 본부/실 · 팀 · 직위 · 직책 · 리더구분 · 초기비밀번호)로 읽습니다.</span></div>
+    <div class="field" style="margin-top:10px"><label for="rosterPaste">명단 붙여넣기</label><textarea id="rosterPaste" style="min-height:160px;font-family:ui-monospace,monospace;font-size:13px" placeholder="그룹사&#9;사번&#9;성명&#9;본부/실&#9;팀&#9;직위&#9;직책&#9;리더구분&#9;초기비밀번호&#9;겸직 팀" aria-describedby="hRp">${esc(state._rosterText||'')}</textarea><span class="help" id="hRp">머리글이 있으면 열 순서가 달라도 됩니다. 머리글이 없으면 양식 순서(그룹사 · 사번 · 성명 · 본부/실 · 팀 · 직위 · 직책 · 리더구분 · 초기비밀번호 · 겸직 팀)로 읽습니다.</span></div>
     <div class="btns"><button type="button" class="btn sec2" data-act="rosterCheck">검사하기</button></div></details>
     ${pv?`<div class="stack" style="gap:12px" aria-live="polite">
-      <p><b>${pv.rows.length}명</b> · ${Object.entries(pv.byCo).map(([c,n])=>`${esc(c)} ${n}명`).join(' · ')}</p>
+      <p><b>${pv.rows.length}명</b> · ${Object.entries(pv.byCo).map(([c,n])=>`${esc(c)} ${n}명`).join(' · ')}${pv.extraN?` · 겸직 팀 ${pv.extraN}건`:''}</p>
+      ${pv.hasExtra?'':'<p class="cap">겸직 팀 칸이 없는 양식입니다. 이미 지정된 겸직 팀은 그대로 유지됩니다.</p>'}
       ${pv.errors.length?`<div class="status bad" role="alert"><b>고쳐야 올릴 수 있어요 (${pv.errors.length}건)</b><ul style="margin:6px 0 0 18px">${pv.errors.slice(0,15).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:''}
       ${pv.warns.length||pv.newCo.length?`<div class="status warn"><b>확인해 주세요</b><ul style="margin:6px 0 0 18px">${pv.newCo.map(c=>`<li>새 그룹사 이름: '${esc(c)}' (기존 표기와 같은지 확인)</li>`).join('')}${pv.warns.slice(0,15).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:''}
       ${pv.noLead.length?`<p class="cap">이 파일 안에 팀장이 없는 팀 ${pv.noLead.length}개: ${pv.noLead.slice(0,8).map(esc).join(', ')}${pv.noLead.length>8?' 외':''} · '추가 · 수정'으로 올리면 이미 등록된 팀장은 그대로 유지됩니다</p>`:''}
@@ -1531,8 +1548,11 @@ function normOrg(d){
 function curFilter(){
   const a=state.auth, f={co:state.fCo||'',div:state.fDiv||'',team:state.fTeam||''};
   if(a.role==='HR') f.co=a.company;
-  if(a.role==='DIVHEAD'){ f.co=a.company; f.div=a.division||DIV_NONE; }
-  if(a.role==='LEADER'){ f.co=a.company; f.div=a.division||DIV_NONE; f.team=a.team; }
+  const extra=(a.teams||[]).filter(x=>!(x.d===(a.division||DIV_NONE)&&(a.role==='DIVHEAD'||x.t===a.team)));   // 기본 범위 밖의 겸직 팀
+  if(a.role==='DIVHEAD'){ f.co=a.company; const own=a.division||DIV_NONE;
+    if(f.div&&f.div!==own&&extra.some(x=>x.d===f.div)){ if(!extra.some(x=>x.d===f.div&&x.t===f.team)) f.team=extra.find(x=>x.d===f.div).t; } else f.div=own; }
+  if(a.role==='LEADER'){ f.co=a.company; const ts=a.teams&&a.teams.length?a.teams:[{d:a.division||DIV_NONE,t:a.team}];
+    const pick=ts.find(x=>x.d===f.div&&x.t===f.team)||ts[0]; f.div=pick.d; f.team=pick.t; }
   return f;
 }
 const matchF = f => r => (!f.co||r.company===f.co) && (!f.div||(r.division||DIV_NONE)===f.div) && (!f.team||r.team===f.team);
@@ -1545,16 +1565,19 @@ function filterData(d,f){
 }
 function filterBar(d){
   const a=state.auth, f=curFilter();
-  if(a.role==='LEADER') return `<p class="cap">조회 범위 · <b style="color:var(--ink)">${esc(scopeText(f))}</b></p>`;
+  if(a.role==='LEADER'){ const ts=a.teams||[];
+    if(ts.length<2) return `<p class="cap">조회 범위 · <b style="color:var(--ink)">${esc(scopeText(f))}</b></p>`;
+    return `<div class="filters" role="group" aria-label="조회 범위"><div class="field"><label for="fLead">팀 (겸직)</label><select id="fLead" data-change="fLead">${ts.map(x=>`<option value="${esc(x.d+'|'+x.t)}"${x.d===f.div&&x.t===f.team?' selected':''}>${esc(x.d===DIV_NONE?x.t:x.d+' · '+x.t)}</option>`).join('')}</select><span class="help">맡고 있는 팀을 골라 봅니다</span></div></div>`; }
   const uniq=arr=>[...new Set(arr)];
   const cos=uniq(d.roster.map(r=>r.company));
   const divs=f.co?uniq(d.roster.filter(r=>r.company===f.co).map(r=>r.division)):[];
+  const dhExtra = a.role==='DIVHEAD' && (a.teams||[]).some(x=>x.d!==(a.division||DIV_NONE));   // 다른 본부/실 팀을 겸직하는 본부장
   const teams=f.co&&f.div?uniq(d.roster.filter(r=>r.company===f.co&&r.division===f.div).map(r=>r.team)):[];
   const o=(list,sel)=>list.map(v=>`<option value="${esc(v)}"${v===sel?' selected':''}>${esc(v)}</option>`).join('');
   const canReset = (ALL_SCOPE(a)&&f.co) || (a.role==='HR'&&f.div) || f.team;
   return `<div class="filters" role="group" aria-label="조회 범위">
     <div class="field"><label for="fCo">그룹사</label><select id="fCo" data-change="fCo" ${!ALL_SCOPE(a)?'disabled aria-describedby="hfCo"':''}>${ALL_SCOPE(a)?'<option value="">그룹 전체</option>':''}${o(cos,f.co)}</select>${!ALL_SCOPE(a)?`<span class="help" id="hfCo">${a.role==='HR'?'담당 그룹사만':'소속 본부/실만'} 조회할 수 있습니다</span>`:''}</div>
-    <div class="field"><label for="fDiv">본부/실</label><select id="fDiv" data-change="fDiv" ${f.co&&a.role!=='DIVHEAD'?'':'disabled'}><option value="">${f.co?'본부/실 전체':'그룹사를 먼저 고르세요'}</option>${o(divs,f.div)}</select></div>
+    <div class="field"><label for="fDiv">본부/실</label><select id="fDiv" data-change="fDiv" ${f.co&&(a.role!=='DIVHEAD'||dhExtra)?'':'disabled'}><option value="">${f.co?'본부/실 전체':'그룹사를 먼저 고르세요'}</option>${o(divs,f.div)}</select></div>
     <div class="field"><label for="fTeam">팀</label><select id="fTeam" data-change="fTeam" ${f.div?'':'disabled'}><option value="">${f.div?'팀 전체':'본부/실을 먼저 고르세요'}</option>${o(teams,f.team)}</select></div>
     ${canReset?'<button type="button" class="btn ghost sm" data-act="fReset">범위 초기화</button>':''}
   </div>`;
@@ -1566,6 +1589,7 @@ function aggregate(d, level){
   const G=(store,r,lv)=>{ const k=orgKey(r,lv); return store[k]=store[k]||mk(r,lv); };
   const inc=(r,field)=>{ const g=groups[orgKey(r,level)], t=teams[orgKey(r,'team')]; if(g) g[field]++; if(t&&level!=='team') t[field]++; };
   d.roster.forEach(r=>{ G(groups,r,level).target++; const t=G(teams,r,'team'); if(level!=='team') t.target++; if((r.leader||'').includes('Y')) t.leader=r.name; });
+  ((state.adminData&&state.adminData.roster)||d.roster).forEach(r=>{ if(!(r.leader||'').includes('Y')) return; (r.extraTeams||[]).forEach(x=>{ const t=teams[r.company+'|'+(x.d||DIV_NONE)+'|'+x.t]; if(t&&!t.leader) t.leader=r.name; }); });   // 겸직 팀장
   if(level==='team') Object.keys(teams).forEach(k=>{ groups[k].leader=teams[k].leader; teams[k]=groups[k]; });
   Object.values(teams).forEach(t=>{ const g=groups[t.key.split('|').slice(0, level==='company'?1:level==='division'?2:3).join('|')]; if(g&&level!=='team'&&t.leader) g.teams++; });
   if(level==='team') Object.values(groups).forEach(g=>g.teams=g.leader?1:0);
@@ -1611,13 +1635,13 @@ function adminRun(d,no,n){
   const kpis=`<div class="kpis">${visitKpi}${kpi('참여율',pct(A.part,A.target),'%',`<span class="num">${A.part} / ${A.target}명</span>`)}${kpi('결과물',A.subs,'건')}${kpi('동료 추천',A.recs,'건')}${kpi('리더 오프닝',pct(A.opened,A.ledCount),'%',`<span class="num">${A.opened} / ${A.ledCount}팀</span>`)}${kpi('Survey 응답률',pct(A.svN,A.target),'%',`<span class="num">${A.svN}명</span>`)}${kpi('실천지수',f1(A.q1),'/ 6')}</div>`;
   let panel='';
   if(stage===1) panel=panelStory(c,s);
-  else if(stage===2) panel=panelOpening(c,s,fd,A);
+  else if(stage===2) panel=panelOpening(c,s,fd,A,f);
   else if(stage===3) panel=panelRun(c,s,fd,A,n,f);
   else panel=panelSurvey(c,s,d,A,f);
   const op=(d.ops||[]).find(o=>Number(o.campaign)===no&&Number(o.stage)===stage);
   const opDone = op && (op.done===true||op.done==='TRUE'||op.done==='true');
   const hqBar = state.auth.role==='HQ' ? `<div class="row between well"><span class="muted">${stage}단계 「${esc(STAGES[stage-1].title)}」 진행을 마쳤으면 완료로 표시하세요.</span><button class="btn sm ${opDone?'line':''}" data-act="opsDone" data-k="${stage}" data-done="${opDone?'0':'1'}">${opDone?'완료 취소':'완료로 표시'}</button></div>`:'';
-  const needOpen = (prof()?.leader||'').includes('Y') && !d.myOpening && stage!==2 && t>=s.stages[1].from;
+  const myTs=(prof()?.teams||[]); const needOpen = (prof()?.leader||'').includes('Y') && (myTs.length>1 ? (d.myOpenings||[]).length<myTs.length : !d.myOpening) && stage!==2 && t>=s.stages[1].from;
   const openBar = needOpen ? `<div class="row between well" role="status"><span><b>우리 팀 운영 방향이 아직 등록되지 않았습니다.</b> <span class="muted">팀 약속과 주기 · 기한을 정해 등록하세요.</span></span><button type="button" class="btn sm" data-act="adminStage" data-k="2">지금 등록</button></div>` : '';
   const bd = (state.auth.role==='HQ'||state.auth.role==='HR') ? backupDue() : null;
   const backupBar = bd ? `<div class="row between well" role="status"><span><b>캠페인 ${two(bd.no)} Survey가 끝났습니다.</b> <span class="muted">전체 백업을 받아 사내 드라이브에 보관하세요${state.auth.role==='HQ'?' (오류 기록도 함께 확인됩니다)':''}.</span></span><button type="button" class="btn sm" data-act="backupAll">전체 백업 받기</button></div>` : '';
@@ -1652,7 +1676,7 @@ ${c.actions.map(a=>'· '+a).join('\n')}
     </div>
   </div>`;
 }
-function panelOpening(c,s,d,A){
+function panelOpening(c,s,d,A,f){ f=f||{};
   const script=`[팀 회의 오프닝 · 3분] 캠페인 ${two(c.no)} 「${c.slogan}」
 
 1) 캠페인 소개 (30초)
@@ -1672,8 +1696,10 @@ ${c.actions.map((a,i)=>`  ${i+1}. ${a}`).join('\n')}
   const me = prof()||{};
   const canOpen = (me.leader||'').includes('Y');          // 팀장이면 조회 권한(HQ·HR·본부장)과 관계없이 등록 가능
   const viewer = state.auth.role!=='LEADER';                // 팀장 단독 권한이 아니면 등록 현황 표도 함께 보기
-  const mine = canOpen ? (state.adminData.myOpening||null) : null;
-  const myTeam = canOpen ? orgLabel(me,'team') : '';
+  const myTeams = canOpen ? ((me.teams&&me.teams.length)?me.teams:[{d:me.division,t:me.team}]) : [];
+  const opT = myTeams.find(x=>x.d+'|'+x.t===state.opTeam) || myTeams.find(x=>x.d===f.div&&x.t===f.team) || myTeams[0] || null;   // 겸직 팀장은 등록할 팀을 고름
+  const mine = canOpen&&opT ? ((state.adminData.myOpenings||[]).find(o=>o.division===opT.d&&o.team===opT.t) || (opT.d===me.division&&opT.t===me.team?state.adminData.myOpening:null) || null) : null;
+  const myTeam = canOpen&&opT ? orgLabel({company:me.company,division:opT.d,team:opT.t},'team') : '';
   const notOpened = A.teams.filter(t=>t.leader&&!t.opened);
   return `<div class="sec-h"><h3 class="h2" style="font-size:22px">2. 리더 오프닝</h3><p class="h3t">${md(s.stages[1].from)} · 리더 주관 팀 회의에서 안내하고 팀별 운영 방향을 정합니다</p></div>
   <div class="grid g2" style="align-items:start">
@@ -1681,12 +1707,13 @@ ${c.actions.map((a,i)=>`  ${i+1}. ${a}`).join('\n')}
     <div class="stack" style="gap:16px">
     ${canOpen?`<form class="form${viewer?' card':''}" data-form="opening" novalidate aria-labelledby="opfT">
       <h4 id="opfT" style="font-size:17px">우리 팀 운영 방향 등록 ${mine?'<span class="chip ok">등록됨</span>':''}</h4>
-      ${viewer?`<p class="cap">${esc(myTeam)} 팀장으로 등록합니다.</p>`:''}
+      ${myTeams.length>1?`<div class="field"><label for="opTeam">등록할 팀 (겸직)</label><select id="opTeam" data-change="opTeam">${myTeams.map(x=>`<option value="${esc(x.d+'|'+x.t)}"${opT&&x.d===opT.d&&x.t===opT.t?' selected':''}>${esc(x.d===DIV_NONE?x.t:x.d+' · '+x.t)}${(state.adminData.myOpenings||[]).some(o=>o.division===x.d&&o.team===x.t)?' (등록됨)':''}</option>`).join('')}</select><span class="help">맡은 팀마다 따로 등록합니다</span></div>`:viewer?`<p class="cap">${esc(myTeam)} 팀장으로 등록합니다.</p>`:''}
       <div class="field"><label for="opPlan">팀 운영 방향<span class="req" aria-hidden="true">*</span></label><textarea id="opPlan" name="plan" required aria-describedby="eOpPlan">${esc(mine?.plan||'')}</textarea><span class="err" id="eOpPlan" data-err="plan"></span></div>
       <div class="field"><label for="opPro">팀 약속 (집중할 행동 1가지)<span class="req" aria-hidden="true">*</span></label><input type="text" id="opPro" name="promise" required value="${esc(mine?.promise||'')}" aria-describedby="eOpPro"><span class="err" id="eOpPro" data-err="promise"></span></div>
       <div class="grid g2"><div class="field"><label for="opCyc">주기<span class="req" aria-hidden="true">*</span></label><select id="opCyc" name="cycle" required aria-describedby="eOpCyc">${opt(['매일','매주','격주','회의 때마다','4주 내 1회'],mine?.cycle||'','선택하세요')}</select><span class="err" id="eOpCyc" data-err="cycle"></span></div>
       <div class="field"><label for="opDue">기한<span class="req" aria-hidden="true">*</span></label><input type="date" id="opDue" name="due" required value="${esc(mine?.due||fmt(s.fri4))}" aria-describedby="eOpDue"><span class="err" id="eOpDue" data-err="due"></span></div></div>
       <p class="cap">주기와 기한은 필수입니다. 지난 워크숍에서 주기 · 기한이 정해진 팀 약속은 약 9%(237건 중 22건)에 그쳤습니다.</p>
+      <input type="hidden" name="opDiv" value="${esc(opT?opT.d:'')}"><input type="hidden" name="opTm" value="${esc(opT?opT.t:'')}">
       <div class="row between"><span class="status" id="opStatus" role="status"></span><button class="btn" type="submit">${mine?'수정 저장':'등록'}</button></div>
     </form>`:''}
     ${viewer?`<div class="kpis">${kpi('오프닝 등록 팀',A.opened,'팀',`팀장이 있는 ${A.ledCount}팀 중`)}${kpi('미등록 팀',notOpened.length,'팀')}</div>`:''}
@@ -1827,7 +1854,7 @@ const ACTIONS={
     const cos=Object.keys(pv.byCo).join(', ');
     const yes=await confirmDlg(mode==='replace'?'그룹사 명단을 교체할까요?':'명단을 올릴까요?', mode==='replace'?`${cos} 명단을 이 파일의 ${pv.rows.length}명으로 바꿉니다. 파일에 없는 ${cos} 직원은 로그인할 수 없게 됩니다(기록은 남습니다).`:`${pv.rows.length}명을 추가하거나 고칩니다.`, '올리기');
     if(!yes) return; b.disabled=true; b.textContent='올리는 중…';
-    try{ const r=await api.call('rosterUpload',{mode,rows:pv.rows}); state._rosterPv=null; state._rosterText=''; state._rosterFile=''; toast(`추가 ${r.inserted}명 · 수정 ${r.updated}명${r.removed?` · 제외 ${r.removed}명`:''} · 전체 ${r.total}명`);
+    try{ const r=await api.call('rosterUpload',{mode,rows:pv.rows,hasExtra:pv.hasExtra?'1':''}); state._rosterPv=null; state._rosterText=''; state._rosterFile=''; toast(`추가 ${r.inserted}명 · 수정 ${r.updated}명${r.removed?` · 제외 ${r.removed}명`:''} · 전체 ${r.total}명`);
       const bt=await api.bootstrap(); state.companies=bt.companies; render(); }
     catch(e){ toast(e.message); b.disabled=false; b.textContent=`${pv.rows.length}명 올리기`; }
   },
@@ -1871,6 +1898,8 @@ const CHANGES={
   fCo(e){ state.fCo=e.target.value; state.fDiv=''; state.fTeam=''; render(); },
   fDiv(e){ state.fDiv=e.target.value; state.fTeam=''; render(); },
   fTeam(e){ state.fTeam=e.target.value; render(); },
+  fLead(e){ const [dv,...tm]=e.target.value.split('|'); state.fDiv=dv; state.fTeam=tm.join('|'); render(); },
+  opTeam(e){ state.opTeam=e.target.value; render(); },
   sDiv(e){ state.sDiv=e.target.value; render(); },
   galleryCo(e){ state.galleryCo=e.target.value; render(); },
   adminNo(e){ state.adminNo=Number(e.target.value); state.adminStage=null; render(); },
@@ -1995,7 +2024,7 @@ const FORMS={
     let ok=true; [['plan','팀 운영 방향을 적어 주세요'],['promise','팀 약속을 적어 주세요'],['cycle','주기를 고르세요'],['due','기한을 정하세요']].forEach(([n,m])=>{ ok = setErr(f,n, f.elements[n].value.trim()?'':m) && ok; });
     if(!ok){ f.querySelector('[aria-invalid="true"]').focus(); return; }
     const st=$('#opStatus'); st.className='status'; st.textContent='저장하는 중…';
-    try{ await api.call('opening',{campaign:state.adminNo,plan:f.elements.plan.value.trim(),promise:f.elements.promise.value.trim(),cycle:f.elements.cycle.value,due:f.elements.due.value}); toast('팀 운영 방향을 저장했습니다'); render(); }
+    try{ await api.call('opening',{campaign:state.adminNo,division:f.elements.opDiv.value,team:f.elements.opTm.value,plan:f.elements.plan.value.trim(),promise:f.elements.promise.value.trim(),cycle:f.elements.cycle.value,due:f.elements.due.value}); toast('팀 운영 방향을 저장했습니다'); render(); }
     catch(e){ st.className='status bad'; st.textContent=e.message; }
   },
   async memo(f){
