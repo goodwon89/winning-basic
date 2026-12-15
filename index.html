@@ -1404,7 +1404,7 @@ function parseRoster(text){
   if(head.some(h=>/사번/.test(h))){ cols=head.map(rosterKey); start=1; }
   // 겸직 팀 칸이 있는 양식으로 올렸을 때만 겸직 팀을 바꿉니다(예전 9칸 양식이면 기존 겸직 팀 유지)
   const hasExtra = start ? cols.includes('extraTeams') : lines.some(l=>l.split('\t').length>=10);
-  const rows=[], errors=[], warns=[], seen=new Map();
+  const rows=[], errors=[], warns=[], leadMiss=[], seen=new Map();
   lines.slice(start).forEach((l,i)=>{
     const cells=l.split('\t'), o={}; cols.forEach((k,j)=>{ if(k) o[k]=String(cells[j]??'').trim(); });
     ROSTER_COLS.forEach(([k])=>{ o[k]=o[k]||''; });
@@ -1415,6 +1415,8 @@ function parseRoster(text){
     const k=o.company+'|'+o.empno; if(seen.has(k)) errors.push(`${ln}행: ${o.company} 사번 ${o.empno}가 ${seen.get(k)}행과 겹칩니다`); else seen.set(k,ln);
     if(!o.position||!o.duty) errors.push(`${ln}행: ${o.name}님의 ${!o.position&&!o.duty?'직위 · 직책이':!o.position?'직위가':'직책이'} 비어 있습니다${o.duty?'':" (팀원은 직책에 '팀원'으로 적습니다)"}`);
     const lv=normLeader(o.leader); if(lv===null) errors.push(`${ln}행: 리더구분 '${o.leader}'은(는) ${LEADER_LABELS} 중 하나로 고르거나 비워 두세요`); else o.leader=lv;
+    // 직책은 리더인데 리더구분이 비어 있으면 앱에서 팀원으로 처리됨 → 눈에 띄게 알리고 확인을 받음
+    if(lv==='' && /팀장|본부장|실장|부서장|센터장|소장/.test(o.duty.replace(/\s/g,'')) && !/부팀장|팀장대행|직무대행/.test(o.duty.replace(/\s/g,''))) leadMiss.push(`${ln}행: ${o.name} (${o.team||o.division||'소속 미지정'} · 직책 ${o.duty})`);
     if(o.extraTeams && !/팀장/.test(o.leader||'')) errors.push(`${ln}행: ${o.name}님은 겸직 팀이 적혀 있지만 리더구분이 팀장이 아닙니다 (겸직 팀은 팀장 · 본부장/팀장(겸직)만 적습니다)`);
     rows.push(o);
   });
@@ -1428,7 +1430,7 @@ function parseRoster(text){
   Object.keys(byCo).filter(c=>!state.companies.includes(c)).forEach(c=>errors.unshift(`그룹사 이름 '${c}'이(가) 등록된 이름과 다릅니다 (${byCo[c]}명). 등록된 이름: ${state.companies.join(', ')}`));
   const a=state.auth; if(a&&a.role==='HR'){ const other=Object.keys(byCo).filter(c=>c!==a.company); if(other.length) errors.unshift(`담당 그룹사(${a.company}) 명단만 올릴 수 있습니다. 다른 그룹사: ${other.join(', ')}`); }
   const newCo=[];
-  return {rows,errors,warns,noLead,byCo,newCo,mapped:cols.filter(Boolean),hasExtra,extraN};
+  return {rows,errors,warns,leadMiss,noLead,byCo,newCo,mapped:cols.filter(Boolean),hasExtra,extraN};
 }
 function splitExtra(v){ return String(v||'').split(/\s*[,，;]\s*/).map(x=>x.trim()).filter(Boolean).map(x=>x.includes('>')?{d:x.split('>')[0].trim(),t:x.split('>').slice(1).join('>').trim()}:{d:'',t:x}); }
 async function adminRoster(){
@@ -1458,13 +1460,15 @@ async function adminRoster(){
       <p><b>${pv.rows.length}명</b> · ${Object.entries(pv.byCo).map(([c,n])=>`${esc(c)} ${n}명`).join(' · ')}${pv.extraN?` · 겸직 팀 ${pv.extraN}건`:''}</p>
       ${pv.hasExtra?'':'<p class="cap">겸직 팀 칸이 없는 양식입니다. 이미 지정된 겸직 팀은 그대로 유지됩니다.</p>'}
       ${pv.errors.length?`<div class="status bad" role="alert"><b>고쳐야 올릴 수 있어요 (${pv.errors.length}건)</b><ul style="margin:6px 0 0 18px">${pv.errors.slice(0,15).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:''}
+      ${pv.leadMiss.length?`<div class="status bad" role="alert"><b>리더구분이 비어 있는 리더 ${pv.leadMiss.length}명</b><p style="margin:6px 0 0">직책은 팀장 · 본부장 등인데 리더구분 칸이 비어 있습니다. 이대로 올리면 앱에서 <b>팀원으로 처리</b>되어 팀 현황 조회와 리더 오프닝 등록을 할 수 없고, 팀장 수에도 잡히지 않습니다. 리더구분에서 '팀장' 또는 '본부장(실장)'을 골라 다시 검사해 주세요.</p><ul style="margin:6px 0 0 18px">${pv.leadMiss.slice(0,15).map(x=>`<li>${esc(x)}</li>`).join('')}${pv.leadMiss.length>15?`<li>외 ${pv.leadMiss.length-15}명</li>`:''}</ul>
+        <label class="row" style="gap:8px;margin-top:8px"><input type="checkbox" id="leadOk" ${state._leadOk?'checked':''} data-change="leadOk"> 리더가 아닌 것이 맞습니다. 리더구분을 비운 채 올립니다</label></div>`:''}
       ${pv.warns.length||pv.newCo.length?`<div class="status warn"><b>확인해 주세요</b><ul style="margin:6px 0 0 18px">${pv.newCo.map(c=>`<li>새 그룹사 이름: '${esc(c)}' (기존 표기와 같은지 확인)</li>`).join('')}${pv.warns.slice(0,15).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:''}
       ${pv.noLead.length?`<p class="cap">이 파일 안에 팀장이 없는 팀 ${pv.noLead.length}개: ${pv.noLead.slice(0,8).map(esc).join(', ')}${pv.noLead.length>8?' 외':''} · '추가 · 수정'으로 올리면 이미 등록된 팀장은 그대로 유지됩니다</p>`:''}
       <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="flabel">올리는 방식</legend>
         <label class="row" style="gap:8px"><input type="radio" name="rMode" value="merge" ${state._rMode!=='replace'?'checked':''} data-change="rMode"> 추가 · 수정 (기존 명단은 그대로 두고 같은 사번은 고침)</label>
         <label class="row" style="gap:8px"><input type="radio" name="rMode" value="replace" ${state._rMode==='replace'?'checked':''} data-change="rMode"> 그룹사 명단 교체 (파일에 있는 그룹사의 명단을 이 파일로 바꿈 · 빠진 사람은 로그인할 수 없게 됨 · 퇴사자 정리용)</label>
       </fieldset>
-      <div class="btns"><button type="button" class="btn" data-act="rosterUpload" ${pv.errors.length||!pv.rows.length?'disabled':''}>${pv.rows.length}명 올리기</button></div>
+      <div class="btns"><button type="button" class="btn" data-act="rosterUpload" ${pv.errors.length||!pv.rows.length||(pv.leadMiss.length&&!state._leadOk)?'disabled':''}>${pv.rows.length}명 올리기</button></div>
     </div>`:''}
   </section>
   ${isHQ?`<section class="card pad-lg stack" aria-labelledby="auT">
@@ -1848,9 +1852,9 @@ const ACTIONS={
   logout(){ clearSession(); state._curPw=null; toast('로그아웃했습니다'); render(true); },
   adminTab(b){ state.adminTab=b.dataset.k; render(); },
   goOpening(){ state.adminTab='run'; state.adminNo=null; if(location.hash==='#admin'){ state.adminStage=2; render(); } else { state._goStage=2; location.hash='admin'; } },
-  rosterCheck(){ const t=$('#rosterPaste').value; state._rosterText=t; state._rosterFile=''; state._rosterPv=parseRoster(t); if(!state._rosterPv) toast('붙여넣은 명단이 없습니다'); render(); },
+  rosterCheck(){ const t=$('#rosterPaste').value; state._rosterText=t; state._rosterFile=''; state._leadOk=false; state._rosterPv=parseRoster(t); if(!state._rosterPv) toast('붙여넣은 명단이 없습니다'); render(); },
   async rosterUpload(b){
-    const pv=state._rosterPv; if(!pv||pv.errors.length) return; const mode=state._rMode==='replace'?'replace':'merge';
+    const pv=state._rosterPv; if(!pv||pv.errors.length||(pv.leadMiss.length&&!state._leadOk)) return; const mode=state._rMode==='replace'?'replace':'merge';
     const cos=Object.keys(pv.byCo).join(', ');
     const yes=await confirmDlg(mode==='replace'?'그룹사 명단을 교체할까요?':'명단을 올릴까요?', mode==='replace'?`${cos} 명단을 이 파일의 ${pv.rows.length}명으로 바꿉니다. 파일에 없는 ${cos} 직원은 로그인할 수 없게 됩니다(기록은 남습니다).`:`${pv.rows.length}명을 추가하거나 고칩니다.`, '올리기');
     if(!yes) return; b.disabled=true; b.textContent='올리는 중…';
@@ -1905,9 +1909,10 @@ const CHANGES={
   adminNo(e){ state.adminNo=Number(e.target.value); state.adminStage=null; render(); },
   stStart(e){ state._start=e.target.value; render(); },
   rMode(e){ state._rMode=e.target.value; },
+  leadOk(e){ state._leadOk=e.target.checked; render(); },
   async rosterFile(e){
     const f=e.target.files&&e.target.files[0]; if(!f) return;
-    try{ const tsv=await readRosterFile(f); state._rosterFile=f.name; state._rosterText=tsv; state._rosterPv=parseRoster(tsv);
+    try{ const tsv=await readRosterFile(f); state._rosterFile=f.name; state._rosterText=tsv; state._leadOk=false; state._rosterPv=parseRoster(tsv);
       if(!state._rosterPv||!state._rosterPv.rows.length&&!state._rosterPv.errors.length) toast('파일에서 명단을 찾지 못했습니다. 양식의 \'명단\' 시트인지 확인하세요');
       render(); }
     catch(err){ toast(err.message); }
