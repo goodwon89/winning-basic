@@ -246,6 +246,7 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 .sv-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 18px;margin-bottom:20px;border:1px solid var(--border);border-radius:var(--r-card);background:var(--surface);color:var(--ink);text-decoration:none;box-shadow:var(--shadow)}
 .sv-bar:hover{border-color:var(--accent)}.sv-bar>span:last-child{margin-left:auto;color:var(--accent-strong)}
 .file-in{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .file-in:focus-visible+label{outline:2px solid var(--accent);outline-offset:2px}
 div.status{font-weight:500;padding:12px 14px;border-radius:var(--r-md);background:var(--subtle)}
 div.status.bad{background:var(--bad-tint)}div.status.warn{background:var(--warn-tint)}
@@ -815,6 +816,17 @@ const mock = (()=>{
         if(i>=0){ roster[i]=o; upd++; } else { roster.push(o); ins++; } });
       if(b.mode==='replace'){ for(let i=roster.length-1;i>=0;i--){ if(cos.includes(roster[i].company)&&!rows.some(r=>r.company===roster[i].company&&r.empno===roster[i].empno)){ roster.splice(i,1); rem++; } } }
       return {inserted:ins,updated:upd,removed:rem,total:roster.length}; },
+    rosterFind(b){ const a=session(b.token); if(a.role!=='HQ'&&a.role!=='HR') throw apiError('인재경영실 또는 그룹사 HR 권한이 필요합니다');
+      const q=String(b.q||'').trim(); if(q.length<2) throw apiError('이름이나 사번을 2글자 이상 입력하세요');
+      return {rows:roster.filter(r=>(a.role==='HQ'||r.company===a.scopeCompany)&&(r.name.includes(q)||r.empno.includes(q))).slice(0,30).map(r=>{ const au=db.auth.find(x=>x.company===r.company&&x.empno===r.empno);
+        return {company:r.company,empno:r.empno,name:r.name,division:r.division,team:r.team,duty:r.duty,leader:r.leader,role:au?(au.role==='VIP'&&a.role!=='HQ'?'':au.role):'',activated:!!db.accounts[r.company+'|'+r.empno],self:r.company===a.company&&r.empno===a.empno}; })}; },
+    rosterRemove(b){ const a=session(b.token); if(a.role!=='HQ'&&a.role!=='HR') throw apiError('인재경영실 또는 그룹사 HR 권한이 필요합니다');
+      const i=roster.findIndex(r=>r.company===b.company&&r.empno===b.empno); if(i<0) throw apiError('명단에 없는 사람입니다');
+      if(a.role==='HR'&&b.company!==a.scopeCompany) throw apiError(`담당 그룹사(${a.scopeCompany}) 직원만 제외할 수 있습니다`);
+      if(b.company===a.company&&b.empno===a.empno) throw apiError('본인은 명단에서 제외할 수 없습니다');
+      if(a.role==='HR'&&db.auth.some(x=>x.company===b.company&&x.empno===b.empno&&(x.role==='HQ'||x.role==='VIP'))) throw apiError('이 직원은 인재경영실에서만 제외할 수 있습니다');
+      const mine=x=>x.company===b.company&&x.empno===b.empno; const kept=db.practice.filter(mine).length+db.submissions.filter(mine).length+db.recommends.filter(mine).length+db.surveyPart.filter(mine).length;
+      const name=roster[i].name; roster.splice(i,1); for(let j=db.auth.length-1;j>=0;j--) if(mine(db.auth[j])) db.auth.splice(j,1); return {name,company:b.company,kept}; },
     authSet(b){ const a=session(b.token); if(a.role!=='HQ') throw apiError('인재경영실 권한이 필요합니다');
       if(!person(b.company,b.empno)) throw apiError('명단에 없는 사람입니다. 명단을 먼저 올리세요');
       if(b.company===a.company&&b.empno===a.empno&&b.role!=='HQ') throw apiError('본인의 인재경영실 권한은 바꿀 수 없습니다');
@@ -1433,6 +1445,23 @@ function parseRoster(text){
   return {rows,errors,warns,leadMiss,noLead,byCo,newCo,mapped:cols.filter(Boolean),hasExtra,extraN};
 }
 function splitExtra(v){ return String(v||'').split(/\s*[,，;]\s*/).map(x=>x.trim()).filter(Boolean).map(x=>x.includes('>')?{d:x.split('>')[0].trim(),t:x.split('>').slice(1).join('>').trim()}:{d:'',t:x}); }
+/* 구성원 제외: 퇴사자 등을 한 명씩 명단에서 뺌 (기록은 남기고 로그인 · 집계에서만 빠짐) */
+const LEAD_LABEL={Y:'팀장',H:'본부장(실장)',HY:'본부장/팀장(겸직)'}, ROLE_LABEL={HQ:'인재경영실',HR:'그룹사 HR',VIP:'VIP (조회 전용)'};
+function rosterRemoveCard(isHQ){
+  const res=state._rmRes;
+  return `<section class="card pad-lg stack" aria-labelledby="rmT">
+    <div><h2 class="h3" id="rmT">구성원 제외</h2><p class="help">퇴사 · 전출 등으로 빠질 사람을 한 명씩 명단에서 뺍니다. ${isHQ?'모든 그룹사 직원을 찾을 수 있습니다.':'담당 그룹사 직원만 찾을 수 있습니다.'} 빠진 사람은 로그인할 수 없고 참여율 · 접속률 집계에서도 빠지며, 이미 남긴 기록은 그대로 남습니다. 잘못 뺐다면 [추가 · 수정]으로 그 사람만 다시 올리면 됩니다.</p></div>
+    <form class="row" data-form="rmFind" style="gap:8px;flex-wrap:wrap" novalidate role="search">
+      <label class="sr-only" for="rmQ">이름 또는 사번</label>
+      <input id="rmQ" name="q" type="search" placeholder="이름 또는 사번 (2글자 이상)" value="${esc(state._rmQ||'')}" style="flex:1;min-width:200px" autocomplete="off">
+      <button type="submit" class="btn sec2">찾기</button>
+    </form>
+    ${res?(res.length?`<div class="tbl-wrap"><table><thead><tr><th scope="col">성명</th><th scope="col">그룹사</th><th scope="col">사번</th><th scope="col">소속</th><th scope="col">직책</th><th scope="col">리더구분</th><th scope="col">권한</th><th scope="col">첫 로그인</th><th scope="col" aria-label="제외"></th></tr></thead><tbody>
+      ${res.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.company)}</td><td class="num">${esc(x.empno)}</td><td>${esc(x.division)} · ${esc(x.team)}</td><td>${esc(x.duty||'')}</td><td>${esc(LEAD_LABEL[x.leader]||'')}</td><td>${esc(ROLE_LABEL[x.role]||'')}</td><td>${x.activated?'완료':''}</td>
+        <td>${x.self?'<span class="cap">본인</span>':`<button type="button" class="btn line sm" data-act="rmRemove" data-co="${esc(x.company)}" data-no="${esc(x.empno)}" data-name="${esc(x.name)}" data-role="${esc(x.role||'')}" data-lead="${esc(x.leader||'')}">명단에서 제외</button>`}</td></tr>`).join('')}
+      </tbody></table></div>${res.length>=30?'<p class="cap">30명까지만 보입니다. 이름이나 사번을 더 길게 입력하세요.</p>':''}`:`<p class="cap" role="status">'${esc(state._rmQ||'')}'(으)로 찾은 사람이 없습니다.</p>`):''}
+  </section>`;
+}
 async function adminRoster(){
   const info=await api.call('rosterInfo'); const pv=state._rosterPv; const isHQ=state.auth.role==='HQ';
   const tot=info.companies.reduce((t,c)=>({people:t.people+c.people,teams:t.teams+c.teams,leaders:t.leaders+c.leaders,heads:t.heads+c.heads,activated:t.activated+c.activated}),{people:0,teams:0,leaders:0,heads:0,activated:0});
@@ -1471,6 +1500,7 @@ async function adminRoster(){
       <div class="btns"><button type="button" class="btn" data-act="rosterUpload" ${pv.errors.length||!pv.rows.length||(pv.leadMiss.length&&!state._leadOk)?'disabled':''}>${pv.rows.length}명 올리기</button></div>
     </div>`:''}
   </section>
+  ${rosterRemoveCard(isHQ)}
   ${isHQ?`<section class="card pad-lg stack" aria-labelledby="auT">
     <div class="sec-h"><h2 class="h2" id="auT" style="font-size:22px">관리자 권한</h2><p class="h3t">인재경영실(HQ)은 그룹 전체, 그룹사 HR(HR)은 담당 그룹사를 봅니다. VIP는 그룹 전체를 조회만 하며 캠페인 참여 · 참여율 계산에서 빠집니다. 팀장 · 본부장은 명단의 리더구분으로 자동 지정됩니다.</p></div>
     <div class="tbl-wrap"><table><thead><tr><th scope="col">성명</th><th scope="col">그룹사</th><th scope="col">사번</th><th scope="col">권한</th><th scope="col">담당 그룹사</th><th scope="col"><span class="skip">삭제</span></th></tr></thead><tbody>
@@ -1853,6 +1883,13 @@ const ACTIONS={
   adminTab(b){ state.adminTab=b.dataset.k; render(); },
   goOpening(){ state.adminTab='run'; state.adminNo=null; if(location.hash==='#admin'){ state.adminStage=2; render(); } else { state._goStage=2; location.hash='admin'; } },
   rosterCheck(){ const t=$('#rosterPaste').value; state._rosterText=t; state._rosterFile=''; state._leadOk=false; state._rosterPv=parseRoster(t); if(!state._rosterPv) toast('붙여넣은 명단이 없습니다'); render(); },
+  async rmRemove(b){ const d=b.dataset;
+    const extra=[d.role&&d.role!=='VIP'?'관리자 권한도 함께 삭제됩니다.':'', /Y/.test(d.lead||'')?'팀장으로 지정된 사람이라, 그 팀은 팀장이 없는 팀이 됩니다.':''].filter(Boolean).join(' ');
+    if(!await confirmDlg('명단에서 제외할까요?',`${d.name}(${d.co} · ${d.no})님을 명단에서 뺍니다. 로그인할 수 없게 되고 참여율 · 접속률 집계에서도 빠집니다. 이미 남긴 기록은 그대로 남습니다. ${extra}`,'제외')) return;
+    b.disabled=true;
+    try{ const r=await api.call('rosterRemove',{company:d.co,empno:d.no}); state._rmRes=(state._rmRes||[]).filter(x=>!(x.company===d.co&&x.empno===d.no));
+      toast(`${r.name}님을 명단에서 제외했습니다${r.kept?` (남은 기록 ${r.kept}건)`:''}`); render(); }
+    catch(e){ toast(e.message); b.disabled=false; } },
   async rosterUpload(b){
     const pv=state._rosterPv; if(!pv||pv.errors.length||(pv.leadMiss.length&&!state._leadOk)) return; const mode=state._rMode==='replace'?'replace':'merge';
     const cos=Object.keys(pv.byCo).join(', ');
@@ -1924,6 +1961,8 @@ async function rerenderKeep(){ // 다른 폼 입력값 유지
   await render(); Object.entries(keep).forEach(([id,v])=>{ const el=document.getElementById(id); if(!el) return; if(el.type==='checkbox') el.checked=v; else if(!el.readOnly) el.value=v; });
 }
 const FORMS={
+  async rmFind(f){ const q=f.q.value.trim(); state._rmQ=q; if(q.length<2){ toast('이름이나 사번을 2글자 이상 입력하세요'); return; }
+    try{ const r=await api.call('rosterFind',{q}); state._rmRes=r.rows; render(); }catch(e){ toast(e.message); } },
   async practice(f){
     const c=activeCampaign(); const checks=$$('input[name=ck]:checked',f).map(x=>x.value);
     const st=$('#pStatus');
